@@ -2,17 +2,69 @@
 
 **Rehearse infrastructure failures before they happen.**
 
+[Live application](https://systemtwin-lrls.onrender.com) · [Live API explorer](https://systemtwin-lrls.onrender.com/docs) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md)
+
+![CI](https://github.com/Muskan136/systemtwin/actions/workflows/ci.yml/badge.svg)
+
 SystemTwin is an interactive infrastructure resilience lab for designing service dependency graphs, injecting faults, and comparing modeled system performance before making architecture decisions. The first release uses a real FastAPI simulation engine, a persistent SQLite workspace, and a responsive interactive dashboard.
 
 > **Status:** Working MVP · deterministic simulation, not a connected production digital twin. No API key or cloud account required to run locally.
 
-![SystemTwin v0.2 ML inference dashboard under a traffic surge](docs/screenshots/07-ml-dashboard.jpg)
+![SystemTwin v0.4 — an upstream dependency trace in the expanded infrastructure map](docs/screenshots/12-dependency-lens.jpg)
+
+## New in v0.4 — interactive incident design
+
+**Compose a failure sequence rather than choosing one canned scenario.** Drag independent fault windows on the timeline, overlap a traffic surge and component outages, and replay the computed consequences at any second.
+
+![Incident composer in Graphite with overlapping database failure and traffic surge](docs/screenshots/11-incident-composer.jpg)
+
+- **Incident composer:** up to five independently scheduled outage, slowdown, replica-loss or surge windows. Start/end handles, numeric inputs, conflict validation and editable base traffic.
+- **Network lens:** explore transitive upstream callers or downstream dependencies of the selected service; visually dim unrelated nodes and links.
+- **Expanded map:** focus on network exploration, inject an outage directly on the selected node, animate request flow, jump between state changes or scrub the timeline.
+- **Baseline overlay:** compare the actual baseline trace against your scenario; hover over telemetry for time-specific values and use arrow keys to scrub.
+- **Composed counterfactuals:** take the same fault schedule into What-if studio to evaluate capacity alternatives.
+
+### Try the interactive demo
+
+1. Open [SystemTwin](https://systemtwin-lrls.onrender.com), choose an appearance, and open **Incident composer**.
+2. Overlap a PostgreSQL outage and a traffic surge. Move their time handles and click **Rehearse incident**.
+3. Select PostgreSQL, click **Upstream**, and expand the map to isolate its dependency chain.
+4. Jump to the next state change, examine the telemetry baseline, and open What-if studio to compare changes.
+
+
+
+## Product direction
+
+SystemTwin is being developed as a **pre-production resilience rehearsal platform**. The initial customer hypothesis is small SaaS engineering teams that need a faster way to discuss architecture risk without running destructive production chaos experiments.
+
+- **Design:** construct or import a service graph and set capacity constraints.
+- **Rehearse:** simulate a failure or traffic surge, inspect its blast radius, compare mitigation strategies.
+- **Decide:** export evidence for an engineering review, then save a reusable architecture snapshot.
+
+The MVP validates the workflow in a reproducible model; real telemetry ingestion, shared organization workspaces and calibrated accuracy are the next milestones. No claims of paying customers or production validation are made.
+
+## Included from v0.3
+
+| Capability | Engineering implementation |
+| --- | --- |
+| Porcelain, Midnight and Graphite | Complete theme token systems, native appearance selector, persisted preference, theme-aware canvas charts and graph colors |
+| Dependency risk scan | Real baseline plus one independent fault simulation per service, sorted by modeled request-success loss; blast radius and incremental failed requests |
+| Architecture library | Named server-side snapshots, session isolation, JSON backup and restore |
+| Report preview | Printable rehearsal summary, browser Save as PDF and full JSON evidence export |
+
+### Midnight — dependency risk
+
+![Actual dependency risk scan for the Commerce API](docs/screenshots/09-midnight-risk.jpg)
+
+### Graphite — what-if studio
+
+![Actual counterfactual capacity comparison for a traffic surge](docs/screenshots/10-graphite-studio.jpg)
 
 ## Why SystemTwin?
 
 A change to one service can have consequences across an entire application. SystemTwin turns abstract architecture diagrams into executable, inspectable scenarios. It helps developers, students, SREs and platform engineers understand which dependencies are fragile and which capacity changes are worth testing.
 
-## New in v0.2
+## Included from v0.2
 
 - **What-if studio:** run actual counterfactual simulations for candidate replica changes; compare modeled success, latency, and illustrative cost, and apply a selected strategy.
 - **Architecture templates:** Commerce API, ML inference platform, streaming platform.
@@ -32,13 +84,13 @@ A change to one service can have consequences across an entire application. Syst
 | Feature | What you can do |
 | --- | --- |
 | Visual infrastructure editor | Add, configure, remove and reposition up to 16 services; connect directed dependencies with explicit traffic fractions |
-| Fault injection | Rehearse steady traffic, 3× traffic surges, service outages, dependency slowdowns and replica loss |
+| Fault injection | Rehearse steady traffic, 3× traffic surges, service outages, dependency slowdowns, replica loss and composed multi-fault incidents |
 | Interactive timeline | Play, pause, restart, scrub any simulated second and change playback speed |
 | Service inspector | Inspect load, replicas, capacity, latency, utilization and connected dependencies |
 | Telemetry | Switch between request success, latency and successful throughput charts |
 | Impact assessment | Compare overall request success and peak latency against a steady-traffic baseline; identify capacity bottlenecks |
-| Workspace persistence | Save the topology and up to 15 recent run summaries in SQLite, isolated by anonymous browser session |
-| Reporting | Export a JSON report with the topology, every simulated frame, events and baseline comparison |
+| Workspace persistence | Save the topology and up to 15 recent run summaries and 12 named project snapshots in SQLite, isolated by anonymous browser session |
+| Reporting | Printable summary (Save as PDF), full JSON report, risk and history CSV, topology JSON |
 | API explorer | Interactive OpenAPI documentation and validated HTTP endpoints |
 
 ### Design a topology
@@ -57,7 +109,7 @@ The example below adds an Inventory API and a dependency from Order API, then si
 
 ![Saved scenario results in the history table](docs/screenshots/04-run-history.jpg)
 
-Screenshots are actual desktop browser captures from the working MVP (v0.1 and v0.2). Numbers are illustrative modeled results.
+Screenshots are actual desktop browser captures from working versions of the MVP (v0.1–v0.4). Numbers are illustrative modeled results.
 
 ## Quick start
 
@@ -95,8 +147,10 @@ flowchart LR
     A[Interactive browser UI] -->|JSON HTTP| B[FastAPI]
     B --> C[Pydantic validation]
     C --> D[Graph simulation engine]
+    C --> G[Risk sweep & counterfactuals]
+    G --> D
     D --> E[Timeline and baseline comparison]
-    B <-->|Workspace and run summaries| F[(SQLite)]
+    B <-->|Workspaces, snapshots and runs| F[(SQLite)]
     E --> B
     B -->|Computed JSON| A
 ```
@@ -121,6 +175,84 @@ At each simulated second, the model:
 
 The same input produces the same output. See [model and architecture details](docs/ARCHITECTURE.md).
 
+### Code: compose an incident from Python
+
+The same API powers the visual composer and scriptable experiments. Use an imported or default topology and specify independent windows:
+
+```python
+from systemtwin.simulator import (
+    SimulationRequest, default_topology, simulate
+)
+
+incident = SimulationRequest(
+    topology=default_topology(),
+    scenario="compound",
+    traffic=220,
+    duration=60,
+    faults=[
+        {"kind": "outage", "target": "db", "start": 9, "end": 35},
+        {"kind": "surge", "target": None, "start": 20, "end": 45},
+    ],
+)
+result = simulate(incident)
+print(result["summary"])
+print(result["frames"][20]["nodes"]["db"]["state"])
+```
+
+Service faults on the same component may not overlap; traffic surges affect the entire simulated system. The engine validates IDs, ranges and the directed acyclic graph.
+
+### Code: risk sweep from a client
+
+This executable example retrieves the default topology, runs the same risk analysis that powers the UI, and prints the highest-impact dependencies. It uses only Python's standard library.
+
+```python
+import json
+from urllib.request import Request, urlopen
+
+base = "https://systemtwin-lrls.onrender.com"
+# For local development, change base to "http://127.0.0.1:8000".
+with urlopen(base + "/api/template") as response:
+    topology = json.load(response)
+
+payload = {
+    "topology": topology, "scenario": "baseline",
+    "traffic": 220, "duration": 60,
+}
+request = Request(
+    base + "/api/risk",
+    data=json.dumps(payload).encode(),
+    headers={"Content-Type": "application/json"},
+    method="POST",
+)
+with urlopen(request) as response:
+    risk = json.load(response)
+
+for row in risk["rows"][:3]:
+    print(row["name"], row["loss_pp"], "percentage points",
+          "affected:", row["blast_radius"])
+```
+
+### Code: how the actual backend ranks impact
+
+The core scan in [experiments.py](systemtwin/experiments.py) reuses the deterministic simulator, rather than assigning an arbitrary risk score:
+
+```python
+baseline = simulate(req.model_copy(
+    update={"scenario": "baseline", "target": None, "faults": []}
+))
+for component in req.topology.services:
+    outage = simulate(req.model_copy(
+        update={"scenario": "outage", "target": component.id, "faults": []}
+    ))
+    # Compare each component's independent outage to the same baseline.
+    loss_pp = round(
+        baseline["summary"]["availability"]
+        - outage["summary"]["availability"], 2
+    )
+```
+
+The full implementation also evaluates changes in service states and success rates at every modeled second. The request is bounded to 16 components and 120 simulated seconds. Loss is measured in percentage points, not outage probability.
+
 ### API
 
 | Method | Route | Purpose |
@@ -130,6 +262,10 @@ The same input produces the same output. See [model and architecture details](do
 | GET | `/api/template` | Default service graph |
 | GET | `/api/templates` | Three validated architecture templates |
 | POST | `/api/compare` | Modeled capacity-strategy comparison |
+| POST | `/api/risk` | Rank independent dependency outages |
+| GET | `/api/projects` | List session-owned topology snapshots |
+| POST | `/api/projects` | Save a named topology snapshot |
+| DELETE | `/api/projects/{project_id}` | Delete one session-owned snapshot |
 | GET | `/api/workspace` | Saved topology and run summaries |
 | PUT | `/api/workspace` | Validate and persist a topology |
 | POST | `/api/simulate` | Run simulation and calculate baseline comparison |
@@ -153,7 +289,7 @@ python -m unittest discover -s tests -v
 node --check systemtwin/static/app.js
 ```
 
-The automated suite includes 21 simulator, counterfactual, template and API tests. It covers deterministic baseline behavior, surge saturation, outages and recovery, slowdown, replica loss, capacity adjustments, graph validation, persistence, session isolation, history deletion and preview runs. A GitHub Actions workflow runs the suite on pushes and pull requests.
+The automated suite includes 26 simulator, counterfactual, template and API tests. It covers deterministic baseline behavior, surge saturation, outages and recovery, slowdown, replica loss, capacity adjustments, graph validation, persistence, session isolation, history deletion, preview runs, risk sweep reproducibility, snapshot isolation, compound timeline recovery, input conflicts and baseline series. A GitHub Actions workflow runs the suite on pushes and pull requests.
 
 ## Deploy
 
@@ -189,6 +325,7 @@ SystemTwin/
 ├── systemtwin/
 │   ├── simulator.py         # Modeling and graph validation
 │   ├── server.py            # FastAPI and SQLite
+│   ├── experiments.py       # Templates, risk and counterfactuals
 │   ├── dev.py               # Local development launcher
 │   └── static/              # Interactive browser interface
 ├── tests/                   # Model and API test suite

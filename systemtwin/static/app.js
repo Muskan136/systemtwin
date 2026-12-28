@@ -4,9 +4,10 @@ const clone = value => JSON.parse(JSON.stringify(value));
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = (v,d=0) => Number(v).toLocaleString("en-US",{maximumFractionDigits:d,minimumFractionDigits:d});
 const types = {gateway:"GW",service:"SV",cache:"RC",database:"DB",queue:"EQ",worker:"WK",external:"EX"};
+const token = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const colors = {healthy:"#46d9b1",degraded:"#fbbf69",critical:"#f97082",offline:"#ac8cab"};
 const state = {topology:null, scenarios:{}, runs:[], result:null, tick:0, selected:"db", playing:false,
-  timer:null, speed:1, zoom:1, chart:"availability", view:"lab", busy:false, saveTimer:null};
+  timer:null, speed:1, zoom:1, chart:"availability", view:"lab", busy:false, saveTimer:null, trace:"all", faults:null};
 let toastTimer, modalAction=null;
 async function api(url, options={}) {
   let res = await fetch(url,{...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});
@@ -50,7 +51,7 @@ async function changeTopology(next, selected=state.selected) {
   if(state.busy){notify("Wait for the active rehearsal to finish.",true);return false;}
   stop();clearTimeout(state.saveTimer);
   if (!await persist(next)) return false;
-  state.topology=next;state.selected=selected;state.result=null;state.tick=0;state.comparison=null;
+  state.topology=next;state.selected=selected;state.result=null;state.tick=0;state.comparison=null;state.risk=null;state.faults=null;
   refreshTopology();updateFrame();updateScenario();renderAssessment();$("run-state").textContent="READY";
   notify("Topology saved. Run a rehearsal to compute new metrics.");
   return true;
@@ -131,6 +132,7 @@ function updateNodeStates() {
     el.querySelector(".node-meter i").style.width=Math.min(100,n?.utilization||0)+"%";
     el.title=`${s.name} · ${status}${n?" · "+fmt(n.error_rate,1)+"% errors":""}`;
   }
+  applyTrace();filterServices();
 }
 function canvasCtx(canvas) {
   const rect=canvas.getBoundingClientRect(), dpr=Math.min(devicePixelRatio||1,2);
@@ -143,30 +145,34 @@ function canvasCtx(canvas) {
 function bezier(a,b,c,d,t){let u=1-t;return u*u*u*a+3*u*u*t*b+3*u*t*t*c+t*t*t*d;}
 function drawEdges() {
   if(!state.topology)return;
-  const c=canvasCtx($("edges-canvas"));if(!c)return;const {ctx}=c;
+  const c=canvasCtx($("edges-canvas"));if(!c)return;const {ctx}=c;const trace=traceGraph();
   for(const edge of state.topology.edges) {
     const s=service(edge.source),t=service(edge.target);if(!s||!t)continue;
     const a=nodePosition(s),b=nodePosition(t),dir=b.left>=a.left?1:-1;
     const x1=a.left+(dir===1?a.w:0),y1=a.top+a.h/2,x2=b.left+(dir===1?0:b.w),y2=b.top+b.h/2;
     const gap=Math.max(18,Math.abs(x2-x1)*.45),cx1=x1+dir*gap,cx2=x2-dir*gap;
     const ns=metric(s.id),nt=metric(t.id),impacted=nt&&nt.state!=="healthy";
-    const col=impacted?colors[nt.state]:(ns&&ns.state==="healthy"?colors.healthy:"#57728b");
-    ctx.strokeStyle=col+"85";ctx.lineWidth=1.7;ctx.setLineDash(impacted?[5,4]:[]);
+    const col=impacted?colors[nt.state]:(ns&&ns.state==="healthy"?colors.healthy:token("--edge"));
+    const active=state.trace==="all"||trace.links.has(edge.source+"|"+edge.target);
+    ctx.globalAlpha=active?1:.16;ctx.strokeStyle=col+(active?"ba":"55");ctx.lineWidth=state.trace!=="all"&&active?2.5:1.7;ctx.setLineDash(impacted?[5,4]:[]);
     ctx.beginPath();ctx.moveTo(x1,y1);ctx.bezierCurveTo(cx1,y1,cx2,y2,x2,y2);ctx.stroke();ctx.setLineDash([]);
     ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(x2,y2);ctx.lineTo(x2-dir*7,y2-3.5);ctx.lineTo(x2-dir*7,y2+3.5);ctx.closePath();ctx.fill();
-    if(ns&&ns.rps>0){
-      const tt=((state.tick*.082+(edge.source.length+edge.target.length)*.039)%1);
+    if(ns&&ns.rps>0&&active&&ns.state!=="offline"){
+      const phase=state.playing&&!reduceMotion.matches?performance.now()/1100:state.tick*.082;
+      const tt=((phase+(edge.source.length+edge.target.length)*.039)%1);
       const xp=bezier(x1,cx1,cx2,x2,tt),yp=bezier(y1,y1,y2,y2,tt);
       ctx.beginPath();ctx.fillStyle=col;ctx.arc(xp,yp,3,0,Math.PI*2);ctx.fill();
     }
+    ctx.globalAlpha=1;
   }
 }
 function updateScenario() {
   const sc=$("scenario").value, info=state.scenarios[sc];
   $("scenario-hint").textContent=info?.detail||"";
-  $("target").disabled=!(info?.fault);
+  $("target").disabled=!(info?.fault);$("edit-incident").hidden=sc!=="compound";
+  if(sc==="compound")ensureFaults();
   const active=state.result?.scenario;
-  $("event-window").textContent=!active?"No rehearsal yet":active==="baseline"?"No injected fault":active==="surge"?"Surge window 10–40s":"Fault window 10–35s";
+  $("event-window").textContent=!active?"No rehearsal yet":active==="baseline"?"No injected fault":active==="compound"?"Composed fault windows":active==="surge"?"Surge window 10–40s":"Fault window 10–35s";
   $("traffic-value").textContent=$("traffic").value;
   document.querySelectorAll("[data-preset]").forEach(b=>b.classList.toggle("chosen",b.dataset.preset===sc));
 }
@@ -209,19 +215,22 @@ function drawChart() {
   const {ctx,w,h}=c, padL=34,padR=5,padT=8,padB=8, plotW=w-padL-padR,plotH=h-padT-padB;
   let data=state.result?.frames||[];
   let m=state.chart, values=data.map(f=>f[m]);
-  let top=m==="availability"?100:Math.max(m==="latency_ms"?100:50, Math.ceil(Math.max(0,...values)/50)*50);
+  const baseline=$("show-baseline").checked?(state.result?.baseline_series||[]).map(f=>f[m]):[];
+  let top=m==="availability"?100:Math.max(m==="latency_ms"?100:50, Math.ceil(Math.max(0,...values,...baseline)/50)*50);
   const px=i=>padL+i/Math.max(1,data.length-1)*plotW;
   const py=v=>padT+plotH-(v/top)*plotH;
   ctx.font="9px ui-monospace,monospace";ctx.textAlign="right";
-  for(let i=0;i<=4;i++){let v=top*i/4,y=py(v);ctx.strokeStyle="#29394c";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(w-padR,y);ctx.stroke();ctx.fillStyle="#8292a8";ctx.fillText(fmt(v)+(m==="availability"?"%":""),padL-6,y+3);}
+  for(let i=0;i<=4;i++){let v=top*i/4,y=py(v);ctx.strokeStyle=token("--grid");ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(w-padR,y);ctx.stroke();ctx.fillStyle=token("--muted");ctx.fillText(fmt(v)+(m==="availability"?"%":""),padL-6,y+3);}
   if(!data.length){$("chart-label").textContent="No rehearsal yet";$("chart-active").textContent="Run a simulation to view metrics";return;}
   const sc=state.result.scenario;
-  if(sc!=="baseline"){let end=sc==="surge"?40:35;ctx.fillStyle="#fbbf6912";ctx.fillRect(px(10),padT,px(end)-px(10),plotH);ctx.strokeStyle="#fbbf6944";ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(px(10),padT);ctx.lineTo(px(10),h-padB);ctx.stroke();ctx.setLineDash([]);}
-  const col=m==="latency_ms"?colors.degraded:m==="throughput"?"#51bcf5":colors.healthy;
+  if(sc==="compound"){for(const fault of state.result.faults||[]){ctx.fillStyle=(fault.kind==="surge"?token("--cyan"):fault.kind==="outage"?colors.critical:colors.degraded)+"16";ctx.fillRect(px(fault.start),padT,px(fault.end)-px(fault.start),plotH);}}
+  else if(sc!=="baseline"){let end=sc==="surge"?40:35;ctx.fillStyle=colors.degraded+"12";ctx.fillRect(px(10),padT,px(end)-px(10),plotH);ctx.strokeStyle=colors.degraded+"44";ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(px(10),padT);ctx.lineTo(px(10),h-padB);ctx.stroke();ctx.setLineDash([]);}
+  const col=m==="latency_ms"?colors.degraded:m==="throughput"?token("--cyan"):colors.healthy;
   const grad=ctx.createLinearGradient(0,padT,0,h);grad.addColorStop(0,col+"35");grad.addColorStop(1,col+"03");
   ctx.beginPath();ctx.moveTo(px(0),h-padB);values.forEach((v,i)=>ctx.lineTo(px(i),py(v)));ctx.lineTo(px(values.length-1),h-padB);ctx.closePath();ctx.fillStyle=grad;ctx.fill();
   ctx.beginPath();values.forEach((v,i)=>i?ctx.lineTo(px(i),py(v)):ctx.moveTo(px(i),py(v)));ctx.strokeStyle=col;ctx.lineWidth=2;ctx.stroke();
-  let cursor=px(state.tick);ctx.strokeStyle="#c7d8ee88";ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(cursor,padT);ctx.lineTo(cursor,h-padB);ctx.stroke();ctx.setLineDash([]);ctx.fillStyle=col;ctx.beginPath();ctx.arc(cursor,py(values[state.tick]||0),3.5,0,Math.PI*2);ctx.fill();
+  if(baseline.length&&sc!=="baseline"){ctx.beginPath();baseline.forEach((v,i)=>i?ctx.lineTo(px(i),py(v)):ctx.moveTo(px(i),py(v)));ctx.strokeStyle=token("--muted")+"b0";ctx.setLineDash([5,4]);ctx.lineWidth=1.4;ctx.stroke();ctx.setLineDash([]);}
+  let cursor=px(state.tick);ctx.strokeStyle=token("--muted")+"88";ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(cursor,padT);ctx.lineTo(cursor,h-padB);ctx.stroke();ctx.setLineDash([]);ctx.fillStyle=col;ctx.beginPath();ctx.arc(cursor,py(values[state.tick]||0),3.5,0,Math.PI*2);ctx.fill();
   $("chart-label").textContent={availability:"Request success (%)",latency_ms:"Modeled latency (ms)",throughput:"Successful requests/s"}[m];
   $("chart-active").textContent=`Full ${state.result.duration}s run · cursor at ${state.tick}s`;
 }
@@ -250,14 +259,14 @@ async function run({preview=false}={}) {
   state.busy=true;stop();$("run-main").disabled=true;$("run-side").disabled=true;$("run-state").textContent="COMPUTING";
   try{
     let sc=$("scenario").value;
-    state.result=await api("/api/simulate"+(preview?"?record=false":""),{method:"POST",body:JSON.stringify({topology:state.topology,scenario:sc,target:state.scenarios[sc]?.fault?$("target").value:null,traffic:Number($("traffic").value),duration:60})});
+    state.result=await api("/api/simulate"+(preview?"?record=false":""),{method:"POST",body:JSON.stringify(payload())});
     state.tick=preview&&sc!=="baseline"?20:0;
     $("time-range").max=state.result.duration;
     if(!preview)state.runs.unshift({id:state.result.id,created:state.result.created,scenario:sc,target:state.result.target,traffic:state.result.traffic,summary:state.result.summary});
     state.runs=state.runs.slice(0,15);renderHistory();updateFrame();renderAssessment();updateScenario();
     if(preview){$("run-state").textContent="PAUSED";} else {start();notify("Rehearsal started. Scrub the timeline to inspect any second.");}
   }catch(e){notify(e.message,true);$("run-state").textContent="ERROR";}
-  finally{state.busy=false;$("run-main").disabled=false;$("run-side").disabled=false;}
+  finally{state.busy=false;$("run-main").disabled=false;$("run-side").disabled=false;if(state.view==="composer")validateComposer();}
 }
 function renderHistory() {
   $("history-count").textContent=state.runs.length;
@@ -265,13 +274,19 @@ function renderHistory() {
   $("history-list").innerHTML=rows?`<table class="history-table"><thead><tr><th>TIME</th><th>SCENARIO</th><th>BASE TRAFFIC</th><th>SUCCESS</th><th>PEAK LATENCY</th><th>AFFECTED</th><th>FAILED REQUESTS</th></tr></thead><tbody>${rows}</tbody></table>`:'<div class="event-empty">No saved rehearsals. Run your first experiment.</div>';
 }
 function switchView(view) {
-  state.view=view;document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===view));
+  state.view=view;window.scrollTo({top:0,behavior:"instant"});document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===view));
   $("sidebar").classList.remove("open");
   $("lab-page").classList.toggle("hidden",!["lab","topology"].includes(view));$("history-page").classList.toggle("hidden",view!=="history");$("studio-page").classList.toggle("hidden",view!=="studio");
+  $("composer-page").classList.toggle("hidden",view!=="composer");
+  if(!["lab","topology"].includes(view))setFocusMap(false);
+  $("risk-page").classList.toggle("hidden",view!=="risk");$("projects-page").classList.toggle("hidden",view!=="projects");
+  if(view==="composer"){stop();$("crumb").textContent="Incident composer";renderComposer();return;}
+  if(view==="risk"){stop();$("crumb").textContent="Dependency risk";renderRisk();return;}
+  if(view==="projects"){stop();$("crumb").textContent="Saved projects";renderProjects();return;}
   if(view==="studio"){stop();$("crumb").textContent="What-if studio";renderCompare();return;}
   if(view==="history"){stop();$("crumb").textContent="Run history";renderHistory();return;}
   $("crumb").textContent=view==="topology"?"Topology editor":"Simulation lab";
-  $("page-title").textContent=view==="topology"?"Design your infrastructure.":"Your system, under pressure.";
+  $("page-title").textContent=view==="topology"?"Topology editor":"Infrastructure resilience";
   $("page-subtitle").textContent=view==="topology"?"Add services, connect dependencies and change replica capacity. Run a rehearsal to test your design.":"Rehearse failures, explore dependency impact and tune capacity before production.";
   requestAnimationFrame(()=>{sizeStage();updateFrame();});
 }
@@ -337,12 +352,12 @@ $("guide-button").onclick=guide;$("profile").onclick=()=>openModal({eyebrow:"SES
 $("mobile-toggle").onclick=()=>$("sidebar").classList.toggle("open");
 document.querySelectorAll("[data-view]").forEach(el=>el.onclick=()=>switchView(el.dataset.view));
 $("clear-history").onclick=()=>openModal({title:"Clear run history?",html:'<div class="modal-copy">This removes the saved run summaries for your current session.</div>',save:"Clear history",action:async()=>{await api("/api/runs",{method:"DELETE"});state.runs=[];renderHistory();notify("Run history cleared.");return true;}});
-$("download").onclick=()=>{if(!state.result){notify("Run a simulation to export a report.",true);return;}let report={product:"SystemTwin",model:"deterministic-v1",notice:"Simulated results, not production telemetry.",topology:state.topology,run:state.result};let url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:"application/json"}));let a=document.createElement("a");a.href=url;a.download="systemtwin-rehearsal-"+state.result.id+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);};
+$("download").onclick=reportDialog;
 document.addEventListener("keydown", e=>{if(e.code==="Space"&&!$("modal").open&&["lab","topology"].includes(state.view)&&!["INPUT","SELECT","TEXTAREA","BUTTON"].includes(document.activeElement?.tagName)){e.preventDefault();togglePlay();}});
 new ResizeObserver(()=>{sizeStage();drawChart();}).observe($("stage-scroll"));
 new ResizeObserver(drawChart).observe($("chart"));
 // Interactive studio and keyboard-driven workspace tools.
-function payload(){const sc=$("scenario").value;return {topology:clone(state.topology),scenario:sc,target:state.scenarios[sc]?.fault?$("target").value:null,traffic:Number($("traffic").value),duration:60};}
+function payload(){const sc=$("scenario").value;return {topology:clone(state.topology),scenario:sc,target:state.scenarios[sc]?.fault?$("target").value:null,traffic:Number($("traffic").value),duration:60,faults:sc==="compound"?clone(ensureFaults()):[]};}
 function renderSlo(){
   const r=state.result, el=$("slo-summary");
   if(!r){el.innerHTML="";return;}
@@ -396,6 +411,9 @@ function commandPalette(){
     ["Run rehearsal","▶",()=>{switchView("lab");run();}],
     ["Open topology editor","⌘",()=>switchView("topology")],
     ["Explore what-if alternatives","◇",()=>switchView("studio")],
+    ["Compose a multi-fault incident","⏱",()=>switchView("composer")],
+    ["Scan dependency risk","◉",()=>switchView("risk")],
+    ["Open saved projects","▤",()=>switchView("projects")],
     ["Browse architecture templates","▦",templateDialog],
     ["Import topology JSON","↑",()=>$("import-file").click()],
     ["Export topology JSON","↓",exportTopology],
@@ -419,4 +437,193 @@ $("import-file").onchange=async e=>{const f=e.target.files?.[0];e.target.value="
 const jumpEvent=e=>{const row=e.target.closest("[data-event-time]");if(!row||!state.result)return;stop();state.tick=Number(row.dataset.eventTime);state.selected=row.dataset.eventService;updateFrame();};
 $("events").onclick=jumpEvent;$("events").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();jumpEvent(e);}};
 $("chart").onclick=e=>{if(!state.result)return;const r=e.currentTarget.getBoundingClientRect();stop();state.tick=Math.max(0,Math.min(state.result.duration,Math.round((e.clientX-r.left-34)/(r.width-39)*state.result.duration)));updateFrame();};
+function setTheme(value,redraw=true){
+  const theme=["light","dark","graphite"].includes(value)?value:"light";
+  document.documentElement.dataset.theme=theme;$("theme").value=theme;
+  try{localStorage.setItem("systemtwin.theme",theme);}catch(e){}
+  Object.assign(colors,{healthy:token("--green"),degraded:token("--amber"),critical:token("--red"),offline:token("--offline")});
+  document.querySelector('meta[name="theme-color"]').content=token("--bg");
+  if(redraw){drawEdges();drawChart();if(state.result){updateFrame();renderAssessment();}}
+}
+function riskPayload(){
+  return {...payload(),scenario:"baseline",target:null,faults:[]};
+}
+function renderRisk(){
+  if(!state.topology)return;
+  const p=riskPayload(),r=state.risk?.key===JSON.stringify(p)?state.risk.data:null;
+  $("risk-name").textContent=state.topology.name;$("risk-services").textContent=state.topology.services.length;
+  $("risk-traffic").textContent=fmt(p.traffic);$("risk-baseline").textContent=r?fmt(r.baseline.availability,2)+"%":"—";
+  $("risk-export").disabled=!r;
+  const box=$("risk-results");
+  if(!r){box.innerHTML='<div class="event-empty">Run a scan to evaluate every service against the same baseline.</div>';return;}
+  const max=Math.max(1,...r.rows.map(x=>x.loss_pp));
+  box.innerHTML='<div class="risk-table-wrap"><table class="risk-table"><thead><tr><th>COMPONENT</th><th>SUCCESS LOSS</th><th>BLAST RADIUS</th><th>ADDITIONAL FAILED REQUESTS</th><th>WORST SUCCESS</th><th>REHEARSE</th></tr></thead><tbody>'+r.rows.map(row=>`<tr><td><div class="risk-name"><span class="service-glyph">${types[row.kind]}</span><div><strong>${esc(row.name)}</strong><small>${esc(row.kind)}</small></div></div></td><td><span class="risk-loss ${row.loss_pp<=0?"zero":""}">${fmt(row.loss_pp,2)} pp</span><div class="risk-bar"><i style="width:${Math.max(0,100*row.loss_pp/max)}%"></i></div></td><td><strong>${row.blast_radius} / ${r.rows.length}</strong><small class="risk-details">${esc(row.affected.join(", ")||"No changed services")}</small></td><td>${fmt(row.extra_failed_requests)}</td><td>${fmt(row.worst_availability,2)}%</td><td><button class="btn outline tiny" data-rehearse="${esc(row.id)}">Test outage →</button></td></tr>`).join("")+'</tbody></table></div>';
+  box.querySelectorAll("[data-rehearse]").forEach(b=>b.onclick=()=>{switchView("lab");$("scenario").value="outage";$("target").value=b.dataset.rehearse;state.selected=b.dataset.rehearse;updateScenario();run();});
+}
+async function scanRisk(){
+  if(!state.topology)return;
+  const b=$("risk-run"),key=JSON.stringify(riskPayload());b.disabled=true;b.textContent="Scanning…";$("risk-results").innerHTML='<div class="event-empty">Evaluating independent failures…</div>';
+  try{const data=await api("/api/risk",{method:"POST",body:key});state.risk={key,data};renderRisk();notify("Risk scan complete.");}
+  catch(e){$("risk-results").innerHTML='<div class="event-empty">Risk scan failed. Try again.</div>';notify(e.message,true);}
+  finally{b.disabled=false;b.textContent="Run risk scan";}
+}
+$("risk-run").onclick=scanRisk;
+const csvCell=value=>'"'+String(value??"").replace(/^[=+@-]/,"'$&").replace(/"/g,'""')+'"';
+$("risk-export").onclick=()=>{if(!state.risk)return;const rows=[["component","type","success_loss_pp","blast_radius","extra_failed_requests","worst_success_pct","affected_services"],...state.risk.data.rows.map(r=>[r.name,r.kind,r.loss_pp,r.blast_radius,r.extra_failed_requests,r.worst_availability,r.affected.join("; ")])];downloadFile("systemtwin-risk.csv",rows.map(row=>row.map(csvCell).join(",")).join("\n"),"text/csv");};
+let projectListVersion=0;
+async function renderProjects(){
+  const box=$("project-list"),version=++projectListVersion;box.innerHTML='<div class="event-empty">Loading architectures…</div>';
+  try{
+    const items=await api("/api/projects");if(version!==projectListVersion)return;
+    box.innerHTML=items.length?items.map((p,i)=>`<article class="project-card"><div><h3>${esc(p.name)}</h3><p>${esc(new Date(p.created*1000).toLocaleString())}</p></div><p>${p.topology.services.length} services · ${p.topology.edges.length} dependencies</p><div class="project-actions"><button class="btn primary tiny" data-open="${i}">Open project</button><button class="btn outline tiny" data-backup="${i}">JSON</button><button class="btn ghost tiny danger-btn" data-delete="${i}">Remove</button></div></article>`).join(""):'<div class="event-empty">No saved architectures yet. Save your current project to start a library.</div>';
+    box.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{const p=items[+b.dataset.open];openModal({title:"Open "+p.name+"?",html:'<p class="modal-copy">This replaces your active topology. Saved snapshots are unchanged.</p>',save:"Open project",action:async()=>{if(await changeTopology(p.topology,p.topology.entry)){switchView("lab");await run({preview:true});return true;}return false;}});});
+    box.querySelectorAll("[data-backup]").forEach(b=>b.onclick=()=>downloadFile("systemtwin-topology.json",JSON.stringify(items[+b.dataset.backup].topology,null,2)));
+    box.querySelectorAll("[data-delete]").forEach(b=>b.onclick=()=>{const p=items[+b.dataset.delete];openModal({title:"Remove "+p.name+"?",html:'<p class="modal-copy">Only this saved snapshot will be removed.</p>',save:"Remove snapshot",action:async()=>{await api("/api/projects/"+p.id,{method:"DELETE"});await renderProjects();notify("Snapshot removed.");return true;}});});
+  }catch(e){if(version===projectListVersion)box.innerHTML='<div class="event-empty">Unable to load saved projects.</div>';notify(e.message,true);}
+}
+$("save-project").onclick=()=>{
+  if(!state.topology)return;
+  openModal({title:"Save architecture",eyebrow:"PROJECT LIBRARY",html:'<p class="modal-copy">Save a separate snapshot of your current topology.</p>'+field("name","Project name","text",state.topology.name,'required maxlength="60"'),save:"Save snapshot",action:async data=>{const topology=clone(state.topology);topology.name=data.get("name").trim();if(!topology.name)throw Error("Enter a project name.");await api("/api/projects",{method:"POST",body:JSON.stringify({topology})});await renderProjects();notify("Project saved.");return true;}});
+};
+$("project-import").onclick=()=>$("import-file").click();
+function reportDialog(){
+  if(!state.result){notify("Run a simulation to export a report.",true);return;}
+  const r=state.result,s=r.summary;
+  const report={product:"SystemTwin",model:"deterministic-v1",notice:"Simulated results, not production telemetry.",topology:state.topology,run:r};
+  openModal({title:"Rehearsal report",eyebrow:"SYSTEMTWIN",html:`<article id="print-report"><h2>${esc(state.topology.name)}</h2><p class="modal-copy">${esc(scenarioName(r.scenario))} · ${fmt(r.traffic)} req/s · ${r.duration}s</p><div class="report-summary"><div><small>Average success</small><strong>${fmt(s.availability,2)}%</strong></div><div><small>Peak latency</small><strong>${fmt(s.peak_latency_ms)} ms</strong></div><div><small>Failed requests</small><strong>${fmt(s.failed_requests)}</strong></div><div><small>Affected services</small><strong>${s.affected_services}</strong></div></div><h3>Assessment</h3><p class="modal-copy">Baseline success: ${fmt(r.baseline?.availability??s.availability,2)}%. Worst success: ${fmt(s.worst_availability,2)}% at second ${s.worst_time}.</p>${s.bottlenecks.map(b=>`<p class="modal-copy"><b>${esc(b.name)}</b> — ${esc(b.reason)}. ${esc(b.recommendation)}</p>`).join("")}<p class="modal-copy"><b>Model limitations:</b> These are simulated values, not live production metrics. Cost estimates are illustrative.</p></article><div class="project-actions"><button type="button" class="btn outline" id="report-json">Download JSON</button><button type="button" class="btn primary" id="report-pdf">Print / save PDF</button></div>`,save:"Close"});
+  $("report-json").onclick=()=>downloadFile("systemtwin-rehearsal-"+r.id+".json",JSON.stringify(report,null,2));
+  $("report-pdf").onclick=()=>{document.body.classList.add("printing");window.print();document.body.classList.remove("printing");};
+}
+$("theme").onchange=e=>setTheme(e.target.value);
+let initialTheme="light";try{initialTheme=localStorage.getItem("systemtwin.theme")||"light";}catch(e){}
+setTheme(initialTheme,false);
+// Interactive network lens and timeline controls.
+const reduceMotion=matchMedia("(prefers-reduced-motion: reduce)");
+function traceGraph(){
+  const nodes=new Set([state.selected]),links=new Set(),todo=[state.selected];
+  if(!state.topology||state.trace==="all")return {nodes,links};
+  while(todo.length){
+    const id=todo.shift();
+    for(const e of state.topology.edges){
+      const other=state.trace==="up"&&e.target===id?e.source:state.trace==="down"&&e.source===id?e.target:null;
+      if(!other)continue;
+      links.add(e.source+"|"+e.target);
+      if(!nodes.has(other)){nodes.add(other);todo.push(other);}
+    }
+  }
+  return {nodes,links};
+}
+function applyTrace(){
+  if(!state.topology)return;
+  const {nodes,links}=traceGraph();
+  $("nodes").querySelectorAll("[data-node]").forEach(el=>{
+    el.classList.toggle("trace-dim",state.trace!=="all"&&!nodes.has(el.dataset.node));
+    el.classList.toggle("trace-path",state.trace!=="all"&&nodes.has(el.dataset.node));
+  });
+  const name=service(state.selected)?.name||"Service";
+  $("trace-caption").textContent=state.trace==="all"?"Select a service to trace dependencies":name+" · "+(nodes.size-1)+" "+(state.trace==="up"?"upstream callers":"downstream dependencies")+" · "+links.size+" links";
+}
+document.querySelectorAll("[data-trace]").forEach(b=>b.onclick=()=>{
+  state.trace=b.dataset.trace;
+  document.querySelectorAll("[data-trace]").forEach(x=>{const active=x===b;x.classList.toggle("selected",active);x.setAttribute("aria-pressed",String(active));});
+  applyTrace();drawEdges();
+});
+function setFocusMap(active){
+  active=!!active&&["lab","topology"].includes(state.view);
+  $("lab-page").classList.toggle("map-focus",active);$("focus-map").setAttribute("aria-pressed",String(active));$("focus-map").setAttribute("aria-label",active?"Exit expanded infrastructure map":"Expand infrastructure map");
+  if(active)window.scrollTo({top:0,behavior:reduceMotion.matches?"instant":"smooth"});
+  requestAnimationFrame(()=>{sizeStage();drawEdges();});
+}
+$("focus-map").onclick=()=>setFocusMap(!$("lab-page").classList.contains("map-focus"));
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("lab-page").classList.contains("map-focus")&&!$("modal").open)setFocusMap(false);});
+$("inject-selected").onclick=()=>{if(!service(state.selected))return;$("scenario").value="outage";$("target").value=state.selected;updateScenario();run();};
+function jumpTransition(dir){
+  if(!state.result)return;
+  const times=[...new Set(state.result.events.map(e=>e.time))].sort((a,b)=>a-b);
+  const next=dir>0?times.find(t=>t>state.tick):times.reverse().find(t=>t<state.tick);
+  if(next===undefined){notify(dir>0?"No later state transitions.":"No earlier state transitions.");return;}
+  stop();state.tick=next;updateFrame();
+}
+$("prev-event").onclick=()=>jumpTransition(-1);$("next-event").onclick=()=>jumpTransition(1);
+$("show-baseline").onchange=drawChart;
+$("chart").addEventListener("pointermove",e=>{
+  if(!state.result)return;
+  const r=e.currentTarget.getBoundingClientRect(),tick=Math.max(0,Math.min(state.result.duration,Math.round((e.clientX-r.left-34)/(r.width-39)*state.result.duration)));
+  const f=state.result.frames[tick],tip=$("chart-tooltip"),key=state.chart,unit=key==="availability"?"%":key==="latency_ms"?" ms":" r/s";
+  tip.textContent=tick+"s · "+fmt(f[key],key==="availability"?2:0)+unit;tip.hidden=false;tip.style.left=Math.max(5,Math.min(r.width-135,e.clientX-r.left+9))+"px";
+});
+$("chart").addEventListener("pointerleave",()=>$("chart-tooltip").hidden=true);
+$("chart").addEventListener("keydown",e=>{
+  if(!state.result||!["ArrowLeft","ArrowRight"].includes(e.key))return;
+  e.preventDefault();stop();state.tick=Math.max(0,Math.min(state.result.duration,state.tick+(e.key==="ArrowLeft"?-1:1)));updateFrame();
+});
+let edgeFrame=0;
+function animateEdges(time){
+  if(state.playing&&!reduceMotion.matches&&["lab","topology"].includes(state.view)&&time-edgeFrame>32){edgeFrame=time;drawEdges();}
+  requestAnimationFrame(animateEdges);
+}
+requestAnimationFrame(animateEdges);
+// The incident composer creates real, time-bounded inputs for the Python engine.
+function ensureFaults(){
+  if(!state.faults&&state.topology){
+    const nodes=state.topology.services;
+    state.faults=[{kind:"outage",target:nodes.find(n=>n.kind==="database")?.id||nodes[0].id,start:10,end:35},{kind:"surge",target:null,start:20,end:45}];
+  }
+  return state.faults||[];
+}
+const kindName={outage:"Service outage",slowdown:"Dependency slowdown",capacity:"Replica loss",surge:"Traffic surge"};
+function validateComposer(){
+  const faults=ensureFaults();let error="";
+  if(!faults.length)error="Add at least one fault to rehearse.";
+  for(const f of faults){
+    if(f.start<0||f.end>60||f.start>=f.end||!Number.isInteger(f.start)||!Number.isInteger(f.end))error="Each fault needs a valid window: 0 ≤ start < end ≤ 60.";
+    if(f.kind!=="surge"&&!service(f.target))error="Choose a valid target service.";
+  }
+  for(let i=0;i<faults.length;i++)for(let j=i+1;j<faults.length;j++){
+    const a=faults[i],b=faults[j];if(a.target===b.target&&a.start<b.end&&b.start<a.end)error="Overlapping windows on the same service are not supported.";
+  }
+  $("composer-error").textContent=error;$("composer-run").disabled=!!error||state.busy;
+  $("fault-add").disabled=faults.length>=5;return !error;
+}
+function renderComposer(){
+  if(!state.topology)return;
+  const faults=ensureFaults();
+  $("composer-traffic").value=$("traffic").value;$("composer-rps").textContent=fmt($("traffic").value)+" r/s";
+  $("fault-rows").innerHTML=faults.length?faults.map((f,i)=>`
+    <article class="fault-row" data-fault="${i}">
+      <div class="fault-controls">
+        <div><label for="kind-${i}">Fault ${i+1}</label><select id="kind-${i}" data-key="kind">${Object.entries(kindName).map(([k,n])=>`<option value="${k}" ${k===f.kind?"selected":""}>${n}</option>`).join("")}</select></div>
+        <div><label for="target-${i}">Target</label><select id="target-${i}" data-key="target" ${f.kind==="surge"?"disabled":""}>${f.kind==="surge"?'<option>Entire system</option>':state.topology.services.map(n=>`<option value="${esc(n.id)}" ${n.id===f.target?"selected":""}>${esc(n.name)}</option>`).join("")}</select></div>
+        <button class="icon" data-remove-fault="${i}" aria-label="Remove fault ${i+1}" title="Remove fault">×</button>
+      </div>
+      <div class="fault-track" data-kind="${f.kind}">
+        <div class="fault-grid"></div><div class="fault-band" style="left:${f.start/60*100}%;width:${(f.end-f.start)/60*100}%"></div>
+        <input type="range" min="0" max="60" step="1" value="${f.start}" data-range="start" aria-label="Fault ${i+1} start second">
+        <input type="range" min="0" max="60" step="1" value="${f.end}" data-range="end" aria-label="Fault ${i+1} end second">
+      </div>
+      <div class="fault-times"><label>Start <input type="number" min="0" max="59" data-number="start" value="${f.start}" aria-label="Fault ${i+1} start time">s</label><label>End <input type="number" min="1" max="60" data-number="end" value="${f.end}" aria-label="Fault ${i+1} end time">s</label><span data-duration>${f.end-f.start}s window</span></div>
+    </article>`).join(""):'<div class="event-empty">Add a fault to start composing your incident.</div>';
+  $("fault-rows").querySelectorAll("[data-fault]").forEach(row=>{
+    const i=Number(row.dataset.fault),f=faults[i];
+    row.querySelectorAll("[data-key]").forEach(el=>el.onchange=()=>{
+      f[el.dataset.key]=el.value;if(el.dataset.key==="kind"){f.target=f.kind==="surge"?null:service(f.target)?f.target:state.topology.entry;renderComposer();}else validateComposer();
+    });
+    const update=(key,newValue,origin)=>{
+      const val=Math.max(0,Math.min(60,Math.round(newValue)));
+      f[key]=key==="start"?Math.min(val,f.end-1):Math.max(val,f.start+1);
+      row.querySelectorAll("[data-range],[data-number]").forEach(control=>{if(control!==origin||Number(control.value)!==f[control.dataset.range||control.dataset.number])control.value=f[control.dataset.range||control.dataset.number];});
+      const band=row.querySelector(".fault-band");band.style.left=f.start/60*100+"%";band.style.width=(f.end-f.start)/60*100+"%";
+      row.querySelector("[data-duration]").textContent=f.end-f.start+"s window";validateComposer();
+    };
+    row.querySelectorAll("[data-range]").forEach(el=>el.oninput=()=>update(el.dataset.range,Number(el.value),el));
+    row.querySelectorAll("[data-number]").forEach(el=>el.onchange=()=>update(el.dataset.number,Number(el.value),el));
+  });
+  $("fault-rows").querySelectorAll("[data-remove-fault]").forEach(b=>b.onclick=()=>{faults.splice(+b.dataset.removeFault,1);renderComposer();});
+  validateComposer();
+}
+$("composer-traffic").oninput=e=>{$("traffic").value=e.target.value;$("composer-rps").textContent=fmt(e.target.value)+" r/s";updateScenario();};
+$("fault-add").onclick=()=>{const faults=ensureFaults();if(faults.length<5){const target=state.topology.services.find(n=>!faults.some(f=>f.target===n.id))?.id||state.topology.entry;faults.push({kind:"slowdown",target,start:25,end:50});renderComposer();}};
+$("composer-run").onclick=()=>{if(!validateComposer())return;$("scenario").value="compound";updateScenario();switchView("lab");run();};
+$("edit-incident").onclick=()=>switchView("composer");
+
 load();

@@ -61,3 +61,32 @@ def compare_strategies(req: SimulationRequest):
         c["extra_cost"]=round(s["cost_per_hour"]-base["cost_per_hour"],3)
     candidates.sort(key=lambda c:(-c["gain_pp"],-c["latency_saved_ms"],c["extra_cost"]))
     return {"baseline":base,"candidates":candidates[:6],"scenario":req.scenario,"notice":"Modeled counterfactuals; replica scaling cannot fix a complete injected outage."}
+
+
+def scan_dependency_risk(req: SimulationRequest) -> dict:
+    """Sweep one modeled outage per component against an identical baseline."""
+    baseline = simulate(req.model_copy(update={"scenario": "baseline", "target": None, "faults": []}))
+    rows = []
+    severity = {"healthy": 0, "degraded": 1, "critical": 2, "offline": 3}
+    for component in req.topology.services:
+        outage = simulate(req.model_copy(update={"scenario": "outage", "target": component.id, "faults": []}))
+        impacted = set()
+        for normal, stressed in zip(baseline["frames"], outage["frames"]):
+            for sid, node in stressed["nodes"].items():
+                old = normal["nodes"][sid]
+                if severity[node["state"]] > severity[old["state"]] or node["success_rate"] < old["success_rate"] - 1e-6:
+                    impacted.add(sid)
+        summary = outage["summary"]
+        rows.append({
+            "id": component.id, "name": component.name, "kind": component.kind,
+            "loss_pp": round(baseline["summary"]["availability"] - summary["availability"], 2),
+            "worst_availability": summary["worst_availability"],
+            "extra_failed_requests": summary["failed_requests"] - baseline["summary"]["failed_requests"],
+            "blast_radius": len(impacted),
+            "affected": [s.name for s in req.topology.services if s.id in impacted],
+        })
+    rows.sort(key=lambda r: (-r["loss_pp"], -r["extra_failed_requests"], r["id"]))
+    return {
+        "baseline": baseline["summary"], "rows": rows, "traffic": req.traffic, "duration": req.duration,
+        "notice": "Modeled outage impact, not failure probability. Each component is taken offline independently between seconds 10 and 35."
+    }

@@ -13,12 +13,12 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from .experiments import template_library, compare_strategies
+from .experiments import template_library, compare_strategies, scan_dependency_risk
 from .simulator import SCENARIOS, SimulationRequest, Topology, default_topology, simulate
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.getenv("SYSTEMTWIN_DB", str(Path.cwd()/"data"/"systemtwin.db")))
-app = FastAPI(title="SystemTwin API", version="0.2.0",
+app = FastAPI(title="SystemTwin API", version="0.4.0",
               description="A simulated infrastructure lab. All results are modeled, not production telemetry.")
 
 @contextmanager
@@ -34,6 +34,10 @@ def connection():
         id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
         created REAL NOT NULL, scenario TEXT NOT NULL, target TEXT, traffic INTEGER NOT NULL,
         summary TEXT NOT NULL, topology TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS projects(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        name TEXT NOT NULL, topology TEXT NOT NULL, created REAL NOT NULL);
+      CREATE INDEX IF NOT EXISTS projects_workspace ON projects(workspace_id, created DESC);
       CREATE INDEX IF NOT EXISTS runs_workspace ON runs(workspace_id, created DESC);
     """)
     try:
@@ -106,8 +110,10 @@ def run_simulation(payload: SimulationRequest, request: Request, response: Respo
                       (run_id,wid,created,payload.scenario,payload.target,payload.traffic,
                        json.dumps(result["summary"]),payload.topology.model_dump_json()))
             c.execute("DELETE FROM runs WHERE workspace_id=? AND id NOT IN (SELECT id FROM runs WHERE workspace_id=? ORDER BY created DESC LIMIT 15)",(wid,wid))
-    baseline = simulate(payload.model_copy(update={"scenario":"baseline","target":None}))["summary"] if payload.scenario != "baseline" else result["summary"]
-    return {**result, "baseline":baseline, "id":run_id, "created":created}
+    baseline = simulate(payload.model_copy(update={"scenario":"baseline","target":None,"faults":[]})) if payload.scenario != "baseline" else result
+    # Thin baseline series for chart overlays, without duplicating node frames.
+    baseline_series = [{k:f[k] for k in ("time","availability","latency_ms","throughput")} for f in baseline["frames"]]
+    return {**result, "baseline":baseline["summary"], "baseline_series": baseline_series, "id":run_id, "created":created}
 
 @app.get("/api/templates")
 def templates():
@@ -116,6 +122,41 @@ def templates():
 @app.post("/api/compare")
 def compare(payload: SimulationRequest):
     return compare_strategies(payload)
+
+@app.post("/api/risk")
+def risk(payload: SimulationRequest):
+    return scan_dependency_risk(payload)
+
+class ProjectSnapshot(BaseModel):
+    topology: Topology
+
+@app.get("/api/projects")
+def projects(request: Request, response: Response):
+    wid = workspace_id(request, response)
+    with connection() as c:
+        rows = c.execute("SELECT id, name, created, topology FROM projects WHERE workspace_id=? ORDER BY created DESC", (wid,)).fetchall()
+    return [{"id": r["id"], "name": r["name"], "created": r["created"],
+             "topology": json.loads(r["topology"])} for r in rows]
+
+@app.post("/api/projects", status_code=201)
+def save_project(payload: ProjectSnapshot, request: Request, response: Response):
+    wid = workspace_id(request, response)
+    pid = secrets.token_hex(10)
+    with connection() as c:
+        count = c.execute("SELECT COUNT(*) FROM projects WHERE workspace_id=?", (wid,)).fetchone()[0]
+        if count >= 12:
+            raise HTTPException(409, "Workspace supports 12 snapshots. Remove one before saving.")
+        c.execute("INSERT INTO projects VALUES(?,?,?,?,?)",
+                  (pid, wid, payload.topology.name, payload.topology.model_dump_json(), time.time()))
+    return {"id": pid, "saved": True}
+
+@app.delete("/api/projects/{project_id}")
+def delete_project(project_id: str, request: Request, response: Response):
+    wid = workspace_id(request, response)
+    with connection() as c:
+        if not c.execute("DELETE FROM projects WHERE id=? AND workspace_id=?", (project_id, wid)).rowcount:
+            raise HTTPException(404, "Snapshot not found")
+    return {"deleted": True}
 
 @app.get("/api/template")
 def template():

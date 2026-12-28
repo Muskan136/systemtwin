@@ -75,3 +75,24 @@ class SimulatorTests(unittest.TestCase):
     def test_traffic_bounds(self):
         with self.assertRaises(ValidationError):
             self.run_scenario(traffic=0)
+
+    def test_compound_timeline_and_recovery(self):
+        payload = dict(topology=default_topology(), scenario="compound", faults=[
+            dict(kind="outage", target="db", start=5, end=25),
+            dict(kind="surge", target=None, start=15, end=35),
+        ])
+        req = SimulationRequest(**payload)
+        r = simulate(req)
+        self.assertEqual(r["frames"][4]["availability"], 100)
+        self.assertEqual(r["frames"][5]["nodes"]["db"]["state"], "offline")
+        self.assertGreater(r["frames"][18]["traffic"], 600)
+        self.assertNotEqual(r["frames"][25]["nodes"]["db"]["state"], "offline")
+        self.assertEqual(r["frames"][35]["availability"], 100)
+        self.assertEqual(r, simulate(req))
+
+    def test_compound_rejects_conflicting_windows(self):
+        with self.assertRaises(ValidationError):
+            SimulationRequest(topology=default_topology(), scenario="compound", faults=[
+                dict(kind="outage", target="db", start=5, end=25),
+                dict(kind="slowdown", target="db", start=20, end=35),
+            ])

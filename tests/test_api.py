@@ -22,7 +22,7 @@ class ApiTests(unittest.TestCase):
     def test_static_app_and_api(self):
         self.assertIn("SystemTwin", self.client.get("/").text)
         self.assertEqual(self.client.get("/api/health").json()["status"], "ok")
-        self.assertEqual(len(self.client.get("/api/scenarios").json()), 5)
+        self.assertEqual(len(self.client.get("/api/scenarios").json()), 6)
         self.assertEqual(self.client.get("/docs").status_code, 200)
 
     def test_workspace_session_and_persistence(self):

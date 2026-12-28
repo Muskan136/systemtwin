@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#0b101a">
+  <meta name="theme-color" content="#f6f8fb">
   <meta name="description" content="Rehearse infrastructure failures in a safe interactive simulation.">
   <title>SystemTwin — Infrastructure resilience lab</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -20,6 +20,9 @@
         <button class="nav-item active" data-view="lab"><span class="nav-icon">▦</span>Simulation lab<span class="nav-dot"></span></button>
         <button class="nav-item" data-view="topology"><span class="nav-icon">⌘</span>Topology editor</button>
         <button class="nav-item" data-view="studio"><span class="nav-icon">◇</span>What-if studio</button>
+        <button class="nav-item" data-view="composer"><span class="nav-icon">⏱</span>Incident composer</button>
+        <button class="nav-item" data-view="risk"><span class="nav-icon">◉</span>Dependency risk</button>
+        <button class="nav-item" data-view="projects"><span class="nav-icon">▤</span>Saved projects</button>
         <button class="nav-item" data-view="history"><span class="nav-icon">◷</span>Run history<span class="nav-count" id="history-count">0</span></button>
         <span class="nav-label second">RESOURCES</span>
         <a class="nav-item" href="/docs" target="_blank" rel="noopener"><span class="nav-icon">↗</span>API explorer</a>
@@ -28,16 +31,16 @@
       <div class="sidebar-bottom">
         <div class="environment"><span class="lamp" id="api-lamp"></span><div><b id="api-text">Connecting…</b><small>Simulation engine</small></div></div>
         <div class="side-note"><strong>Safe by design</strong><p>All infrastructure is modeled. No real cloud resources are modified.</p></div>
-        <div class="version"><span>SystemTwin v0.2</span><span>DEMO</span></div>
+        <div class="version"><span>SystemTwin v0.4</span><span>SANDBOX</span></div>
       </div>
     </aside>
     <main class="main">
       <header class="topbar">
         <div class="crumb"><button class="icon mobile-toggle" id="mobile-toggle" aria-label="Toggle navigation">☰</button><span>Workspace</span><span class="slash">/</span><b id="crumb">Simulation lab</b></div>
-        <div class="top-actions"><button class="btn ghost tiny command-trigger" id="command" aria-label="Open command palette">⌘ <span>Quick actions</span> <kbd>Ctrl K</kbd></button><span class="mode-chip"><span class="lamp"></span>Sandbox mode</span><button class="btn ghost tiny" id="download" title="Export current run report">↓ Export report</button><button class="avatar" id="profile" aria-label="About this session">ST</button></div>
+        <div class="top-actions"><button class="btn ghost tiny command-trigger" id="command" aria-label="Open command palette">⌘ <span>Quick actions</span> <kbd>Ctrl K</kbd></button><label class="theme-control"><span class="theme-symbol" aria-hidden="true">◐</span><select id="theme" aria-label="Appearance"><option value="light">Porcelain</option><option value="dark">Midnight</option><option value="graphite">Graphite</option></select></label><button class="btn ghost tiny" id="download" title="Export current run report">↓ Export report</button><button class="avatar" id="profile" aria-label="About this session">ST</button></div>
       </header>
       <div class="page" id="lab-page">
-        <section class="page-head"><div><div class="eyebrow"><span class="signal"></span> INFRASTRUCTURE RESILIENCE</div><h1 id="page-title">Your system, under pressure.</h1><p id="page-subtitle">Rehearse failures, explore dependency impact and tune capacity before production.</p></div><div class="head-actions"><span class="save-status" id="save-status">Workspace ready</span><button class="btn outline" id="templates">◈ Templates</button><button class="btn outline" id="reset-topology">Reset</button><button class="btn primary" id="run-main"><span>▶</span> Run simulation</button></div></section>
+        <section class="page-head"><div><h1 id="page-title">Infrastructure resilience</h1><p id="page-subtitle">Rehearse failures, explore dependency impact and tune capacity before production.</p></div><div class="head-actions"><span class="save-status" id="save-status">Workspace ready</span><button class="btn outline" id="templates">◈ Templates</button><button class="btn outline" id="reset-topology">Reset</button><button class="btn primary" id="run-main"><span>▶</span> Run simulation</button></div></section>
         <section class="scenario-strip" aria-label="Quick scenarios">
           <button data-preset="baseline"><span class="quick-icon">◎</span><span><b>Baseline</b><small>Normal traffic</small></span></button>
           <button data-preset="outage" class="chosen"><span class="quick-icon red-text">⚡</span><span><b>Outage</b><small>Dependency failure</small></span></button>
@@ -53,16 +56,17 @@
         </section>
         <div class="main-grid">
           <section class="panel topology-panel">
-            <div class="panel-head"><div><div class="panel-title"><span class="panel-symbol">⌘</span><h2>Infrastructure twin</h2></div><p>Request dependencies · select or drag any service</p></div><div class="panel-actions"><button class="icon" id="zoom-out" title="Zoom out" aria-label="Zoom out">−</button><span class="zoom-label" id="zoom-label">100%</span><button class="icon" id="zoom-in" title="Zoom in" aria-label="Zoom in">+</button><button class="icon fit" id="fit" title="Fit graph" aria-label="Fit graph">⛶</button></div></div>
+            <div class="panel-head"><div><div class="panel-title"><span class="panel-symbol">⌘</span><h2>Infrastructure twin</h2></div><p>Request dependencies · select or drag any service</p></div><div class="panel-actions"><button class="icon" id="zoom-out" title="Zoom out" aria-label="Zoom out">−</button><span class="zoom-label" id="zoom-label">100%</span><button class="icon" id="zoom-in" title="Zoom in" aria-label="Zoom in">+</button><button class="icon fit" id="fit" title="Fit graph" aria-label="Fit graph">⛶</button><button class="icon" id="focus-map" aria-label="Expand infrastructure map" title="Expand infrastructure map" aria-pressed="false">⤢</button></div></div>
             <div class="graph-toolbar"><div class="legend"><span><i class="dot healthy"></i>Healthy</span><span><i class="dot degraded"></i>Degraded</span><span><i class="dot critical"></i>Critical</span><span><i class="dot offline"></i>Offline</span></div><div class="graph-tools"><input id="service-search" type="search" placeholder="Find service…" aria-label="Find service"><button class="btn tiny secondary" id="add-service">+ Service</button><button class="btn tiny secondary" id="add-edge">+ Link</button></div></div>
+            <div class="trace-toolbar"><div class="segmented trace-tabs" role="group" aria-label="Graph direction"><button data-trace="all" class="selected" aria-pressed="true">All services</button><button data-trace="up" aria-pressed="false">Upstream</button><button data-trace="down" aria-pressed="false">Downstream</button></div><span id="trace-caption" class="trace-caption">Select a service to trace dependencies</span><button class="btn tiny outline" id="inject-selected">⚡ Inject outage</button></div>
             <div class="stage-scroll" id="stage-scroll"><div class="stage" id="stage"><div class="stage-dots"></div><canvas id="edges-canvas" aria-hidden="true"></canvas><div id="nodes"></div><div class="stage-tip">Drag to reposition · select to inspect</div><div class="graph-badge"><span class="lamp"></span><span id="graph-count">7 services · 6 links</span></div></div></div>
-            <div class="playback"><button class="play-btn" id="play" title="Play or pause" aria-label="Play simulation">▶</button><button class="icon" id="restart" title="Restart playback" aria-label="Restart playback">↶</button><div class="timeline"><input type="range" id="time-range" min="0" max="60" value="0" aria-label="Simulation timeline"><div class="timeline-markers"><span>0s</span><span id="event-window">Fault window 10–35s</span><span>60s</span></div></div><div class="clock"><b id="clock">00:00</b><span>/ 01:00</span></div><button class="btn tiny secondary" id="speed" title="Change playback speed">1×</button></div>
+            <div class="playback"><button class="play-btn" id="play" title="Play or pause" aria-label="Play simulation">▶</button><button class="icon" id="restart" title="Restart playback" aria-label="Restart playback">↶</button><button class="icon step-event" id="prev-event" title="Previous state change" aria-label="Previous state change">‹</button><button class="icon step-event" id="next-event" title="Next state change" aria-label="Next state change">›</button><div class="timeline"><input type="range" id="time-range" min="0" max="60" value="0" aria-label="Simulation timeline"><div class="timeline-markers"><span>0s</span><span id="event-window">Fault window 10–35s</span><span>60s</span></div></div><div class="clock"><b id="clock">00:00</b><span>/ 01:00</span></div><button class="btn tiny secondary" id="speed" title="Change playback speed">1×</button></div>
           </section>
           <section class="panel controls-panel">
             <div class="panel-head"><div><div class="panel-title"><span class="panel-symbol">⚡</span><h2>Scenario controls</h2></div><p>Configure the next rehearsal</p></div><span class="outline-badge" id="run-state">READY</span></div>
             <div class="control-body">
               <label for="scenario">Fault scenario</label>
-              <select id="scenario"><option value="baseline">Steady traffic</option><option value="surge">Traffic surge</option><option value="outage" selected>Service outage</option><option value="slowdown">Dependency slowdown</option><option value="capacity">Replica loss</option></select>
+              <select id="scenario"><option value="baseline">Steady traffic</option><option value="surge">Traffic surge</option><option value="outage" selected>Service outage</option><option value="slowdown">Dependency slowdown</option><option value="capacity">Replica loss</option><option value="compound">Composed incident</option></select><button class="btn ghost tiny" id="edit-incident" hidden>Open incident composer ↗</button>
               <p class="field-hint" id="scenario-hint">Selected service goes offline between 10s and 35s.</p>
               <label for="target">Target service</label>
               <select id="target"></select>
@@ -79,7 +83,7 @@
           </section>
           <section class="panel metrics-panel">
             <div class="panel-head"><div><div class="panel-title"><span class="panel-symbol">⌁</span><h2>Telemetry</h2></div><p>Modeled request performance over this rehearsal</p></div><div class="segmented" id="chart-tabs" role="group" aria-label="Chart metric"><button class="selected" data-chart="availability">Success</button><button data-chart="latency_ms">Latency</button><button data-chart="throughput">Throughput</button></div></div>
-            <div class="chart-content"><div class="chart-caption"><span><i class="dot healthy"></i><span id="chart-label">Request success (%)</span></span><small id="chart-active">Full 60s run · cursor at 0s</small></div><canvas id="chart" aria-label="Simulation telemetry chart" role="img"></canvas><div class="chart-foot"><span>0s</span><span>15s</span><span>30s</span><span>45s</span><span>60s</span></div></div>
+            <div class="chart-content"><div class="chart-caption"><span><i class="dot healthy"></i><span id="chart-label">Request success (%)</span></span><label class="chart-baseline"><input type="checkbox" id="show-baseline" checked> Baseline</label><small id="chart-active">Full 60s run · cursor at 0s</small></div><div class="chart-plot"><canvas id="chart" aria-label="Simulation telemetry chart" role="img" tabindex="0"></canvas><div id="chart-tooltip" class="chart-tooltip" hidden></div></div><div class="chart-foot"><span>0s</span><span>15s</span><span>30s</span><span>45s</span><span>60s</span></div></div>
           </section>
           <section class="panel events-panel"><div class="panel-head"><div><div class="panel-title"><span class="panel-symbol">◉</span><h2>Event stream</h2></div><p>Service state transitions</p></div><span class="outline-badge" id="event-count">0 EVENTS</span></div><div class="event-list" id="events"></div></section>
           <section class="panel analysis-panel"><div class="panel-head"><div><div class="panel-title"><span class="panel-symbol">◈</span><h2>Impact assessment</h2></div><p>Explainable, rule-based findings from the full simulation</p></div><span class="outline-badge">MODEL RESULTS</span></div><div class="slo-summary" id="slo-summary"></div><div class="assessment" id="assessment"></div></section>
@@ -90,6 +94,22 @@
         <section class="page-head"><div><div class="eyebrow"><span class="signal"></span> COUNTERFACTUAL LAB</div><h1>What-if studio.</h1><p>Test alternative capacity decisions without changing your current architecture.</p></div><button class="btn primary" id="compare-run">◇ Compare strategies</button></section>
         <section class="studio-hero panel"><div><span class="eyebrow">CAPACITY OPTIMIZER</span><h2>See the trade-off before you scale.</h2><p>Compare simulated availability, latency and illustrative cost under your selected scenario. Every recommendation is calculated by the Python engine.</p><div class="studio-meta" id="compare-context"></div></div><div class="studio-orbit" aria-hidden="true"><span>◇</span><i></i><i></i><i></i></div></section>
         <section class="panel studio-result"><div class="panel-head"><div><h2>Strategy comparison</h2><p>Ranked by modeled request success, then latency.</p></div><span class="outline-badge">SIMULATION ONLY</span></div><div id="compare-results" class="studio-body"><div class="event-empty">Run a comparison to explore possible upgrades.</div></div></section>
+      </div>
+      <div class="page hidden" id="composer-page">
+        <section class="page-head"><div><h1>Incident composer</h1><p>Build a fault sequence, overlap distinct failures, and replay the whole incident.</p></div><button class="btn primary" id="composer-run">▶ Rehearse incident</button></section>
+        <section class="panel composer-intro"><div><h2>Scenario timeline</h2><p>Configure up to five fault windows on a 60-second rehearsal. Faults on different services may overlap.</p></div><div class="composer-select"><label for="composer-traffic">Base load</label><input type="range" min="20" max="1200" step="20" value="220" id="composer-traffic"><strong id="composer-rps">220 r/s</strong></div></section>
+        <section class="panel composer-panel"><div class="panel-head"><div><h2>Scheduled events</h2><p>Drag the time handles or edit start and end values to compose your experiment.</p></div><button class="btn outline" id="fault-add">+ Add fault</button></div><div class="composer-body"><div class="composer-axis"><span>0s</span><span>10s</span><span>20s</span><span>30s</span><span>40s</span><span>50s</span><span>60s</span></div><div id="fault-rows"></div><div class="composer-preview"><div><span class="dot critical"></span> Outage</div><div><span class="dot degraded"></span> Slowdown / replica loss</div><div><span class="dot" style="background:var(--cyan)"></span> Traffic surge (3×)</div></div><p class="composer-error" id="composer-error" role="status"></p></div></section>
+        <section class="panel composer-how"><h2>How to explore</h2><div><b>1. Combine failures</b><p>Inject a database outage while another dependency slows down or traffic surges.</p></div><div><b>2. Replay edge by edge</b><p>Use the graph's upstream or downstream lens and jump between state transitions.</p></div><div><b>3. Compare changes</b><p>Evaluate your composed incident in What-if studio with alternate replica configurations.</p></div></section>
+      </div>
+      <div class="page hidden" id="risk-page">
+        <section class="page-head"><div><h1>Dependency risk</h1><p>Identify which individual service failures cause the most disruption.</p></div><button class="btn primary" id="risk-run">Run risk scan</button></section>
+        <section class="risk-context panel" id="risk-context"><div><small>Infrastructure</small><strong id="risk-name">—</strong></div><div><small>Components tested</small><strong id="risk-services">—</strong></div><div><small>Traffic / second</small><strong id="risk-traffic">—</strong></div><div><small>Baseline success</small><strong id="risk-baseline">—</strong></div></section>
+        <section class="panel risk-results"><div class="panel-head"><div><h2>Failure impact ranking</h2><p>Ordered by estimated loss in request success over the full timeline.</p></div><button class="btn outline tiny" id="risk-export" disabled>Export CSV</button></div><div id="risk-results" aria-live="polite"><div class="event-empty">Run a scan to test each component independently.</div></div></section>
+        <p class="studio-note">Each component is taken offline independently for seconds 10–35. This estimates impact, not the probability of failure.</p>
+      </div>
+      <div class="page hidden" id="projects-page">
+        <section class="page-head"><div><h1>Saved projects</h1><p>Keep different architectures and revisit them without rebuilding your topology.</p></div><button class="btn primary" id="save-project">Save current architecture</button></section>
+        <section class="panel"><div class="panel-head"><div><h2>Architecture library</h2><p>Up to 12 snapshots in your current browser session. Export JSON for durable backups.</p></div><button class="btn outline tiny" id="project-import">Import JSON</button></div><div class="project-grid" id="project-list" aria-live="polite"></div></section>
       </div>
       <div class="page hidden" id="history-page"><section class="page-head"><div><div class="eyebrow">WORKSPACE</div><h1>Rehearsal history</h1><p>Compare modeled outcomes across saved scenarios.</p></div><button class="btn outline" id="clear-history">Clear history</button></section><section class="panel history-panel"><div class="panel-head"><div><h2>Saved runs</h2><p>Up to 15 recent simulations in this browser session.</p></div></div><div class="history-tools"><input id="history-search" placeholder="Search scenarios…" aria-label="Search history"><button class="btn secondary tiny" id="history-export">↓ Export CSV</button></div><div class="history-wrap" id="history-list"></div></section></div>
     </main>

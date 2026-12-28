@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, model_validator
 
 Kind = Literal["gateway", "service", "cache", "database", "queue", "worker", "external"]
 SCENARIOS = {
+    "compound": {"name": "Composed incident", "detail": "Replay your custom timeline of independent faults and traffic surges.", "fault": False},
     "baseline": {"name": "Steady traffic", "detail": "Normal request load across services.", "fault": False},
     "surge": {"name": "Traffic surge", "detail": "Traffic rises to 3× normal between 10s and 40s.", "fault": False},
     "outage": {"name": "Service outage", "detail": "Selected service is offline between 10s and 35s.", "fault": True},
@@ -65,17 +66,41 @@ class Topology(BaseModel):
             raise ValueError("Dependencies must not form a cycle")
         return self
 
+class ScheduledFault(BaseModel):
+    kind: Literal["outage", "slowdown", "capacity", "surge"]
+    target: str | None = None
+    start: int = Field(ge=0, le=119)
+    end: int = Field(ge=1, le=120)
+
 class SimulationRequest(BaseModel):
     topology: Topology
-    scenario: Literal["baseline", "surge", "outage", "slowdown", "capacity"] = "baseline"
+    scenario: Literal["baseline", "surge", "outage", "slowdown", "capacity", "compound"] = "baseline"
     target: str | None = None
     traffic: int = Field(default=220, ge=20, le=4000)
     duration: int = Field(default=60, ge=40, le=120)
+    faults: list[ScheduledFault] = Field(default_factory=list, max_length=5)
 
     @model_validator(mode="after")
     def validate_target(self):
         if SCENARIOS[self.scenario]["fault"] and self.target not in {s.id for s in self.topology.services}:
             raise ValueError("Choose an existing target service")
+        if self.scenario != "compound" and self.faults:
+            raise ValueError("Scheduled faults require the compound scenario")
+        if self.scenario == "compound":
+            if not self.faults:
+                raise ValueError("Compose at least one fault")
+            ids = {s.id for s in self.topology.services}
+            for fault in self.faults:
+                if fault.start >= fault.end or fault.end > self.duration:
+                    raise ValueError("Every fault requires 0 <= start < end <= duration")
+                if fault.kind != "surge" and fault.target not in ids:
+                    raise ValueError("Every service fault requires an existing target")
+                if fault.kind == "surge" and fault.target is not None:
+                    raise ValueError("Traffic surge applies to the entire system")
+            for i, a in enumerate(self.faults):
+                for b in self.faults[i+1:]:
+                    if a.target == b.target and a.start < b.end and b.start < a.end:
+                        raise ValueError("Fault windows for the same target cannot overlap")
         return self
 
 def topological_order(topology: Topology) -> list[str]:
@@ -133,7 +158,8 @@ def simulate(req: SimulationRequest) -> dict:
     previous = {}
     for tick in range(req.duration + 1):
         active = 10 <= tick < 35
-        multiplier = 1.0
+        scheduled = {f.target: f.kind for f in req.faults if f.start <= tick < f.end} if req.scenario == "compound" else {}
+        multiplier = 3.0 if scheduled.get(None) == "surge" else 1.0
         if req.scenario == "surge" and 10 <= tick < 40:
             multiplier = 1 + 2 * min(1, (tick - 9) / 4, (40 - tick) / 4)
         traffic = max(0, req.traffic * multiplier * (1 + .025 * math.sin(tick * .63)))
@@ -144,12 +170,13 @@ def simulate(req: SimulationRequest) -> dict:
             replicas = service.replicas
             slow = 1.0
             down = False
-            if active and sid == req.target:
-                if req.scenario == "outage":
+            fault = scheduled.get(sid) if req.scenario == "compound" else req.scenario if active and sid == req.target else None
+            if fault:
+                if fault == "outage":
                     replicas, down = 0, True
-                elif req.scenario == "capacity":
+                elif fault == "capacity":
                     replicas = max(1, replicas // 2)
-                elif req.scenario == "slowdown":
+                elif fault == "slowdown":
                     slow = 4.0
             capacity = replicas * service.capacity / (slow ** .6)
             utilization = demand[sid] / capacity if capacity > 0 else 0.0
@@ -222,4 +249,4 @@ def simulate(req: SimulationRequest) -> dict:
                "affected_services":max(f["affected"] for f in frames), "cost_per_hour":cost,
                "bottlenecks":sorted(bottlenecks,key=lambda b:b["peak_utilization"],reverse=True)}
     return {"scenario":req.scenario,"target":req.target,"duration":req.duration,"traffic":req.traffic,
-            "frames":frames,"events":events,"summary":summary}
+            "frames":frames,"events":events,"summary":summary,"faults":[f.model_dump() for f in req.faults]}
