@@ -1,0 +1,11 @@
+services:
+  systemtwin:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - twin-data:/data
+    environment:
+      SYSTEMTWIN_DB: /data/systemtwin.db
+volumes:
+  twin-data:

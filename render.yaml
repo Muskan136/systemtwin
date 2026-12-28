@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: systemtwin
+    runtime: docker
+    plan: free
+    autoDeployTrigger: checksPass
+    healthCheckPath: /api/health
+    envVars:
+      - key: SYSTEMTWIN_DB
+        value: /data/systemtwin.db
+      - key: SYSTEMTWIN_SECURE_COOKIE
+        value: "1"

@@ -1,0 +1,9 @@
+{
+  "name": "systemtwin",
+  "private": true,
+  "version": "0.2.0",
+  "scripts": {
+    "dev": "python -m systemtwin.dev",
+    "check": "node --check systemtwin/static/app.js"
+  }
+}
