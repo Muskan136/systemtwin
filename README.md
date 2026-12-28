@@ -6,13 +6,30 @@
 
 ![CI](https://github.com/Muskan136/systemtwin/actions/workflows/ci.yml/badge.svg)
 
-SystemTwin is an interactive infrastructure resilience lab for designing service dependency graphs, injecting faults, and comparing modeled system performance before making architecture decisions. The first release uses a real FastAPI simulation engine, a persistent SQLite workspace, and a responsive interactive dashboard.
+SystemTwin is an interactive infrastructure resilience lab for designing service dependency graphs, injecting faults, and comparing modeled system performance before making architecture decisions. The application connects a FastAPI simulation engine, a SQLite workspace and a responsive interactive operations console.
 
 > **Status:** Working MVP · deterministic simulation, not a connected production digital twin. No API key or cloud account required to run locally.
 
-![SystemTwin v0.4 — an upstream dependency trace in the expanded infrastructure map](docs/screenshots/12-dependency-lens.jpg)
+![SystemTwin v0.5 — Signal mission control, fault trace, real metric sparklines and a network overview](docs/screenshots/13-signal-console.jpg)
 
-## New in v0.4 — interactive incident design
+## New in v0.5 — Mission control
+
+A ground-up interface redesign built around an interactive network twin: custom self-hosted Space Grotesk, DM Sans and DM Mono typography, horizontal workspace navigation, crisp data-dense layout, and three distinct palettes — Signal, Ceramic and Ultraviolet.
+
+- **Network overview:** click to inspect a component or navigate a zoomed network; automatic dependency layout follows a topological ordering and saves node positions.
+- **Metric sparklines:** every line uses the actual simulated frame series and highlights the active cursor.
+- **Fault timeline:** actual scheduled fault windows displayed beneath playback controls.
+- **Replay archive:** restore the original validated request (architecture, scenario, traffic and fault windows) for new saved runs. Legacy runs retain summaries only.
+- **Server-side report:** download a generated PDF with modeled success curves, baseline comparison, findings and model limitations. JSON and print remain supported.
+- **API hardening:** same-origin mutation checks, payload limits, Content Security Policy and session-isolated replay.
+
+![Ultraviolet incident composer with independent outage and surge windows](docs/screenshots/14-ultraviolet-incidents.jpg)
+
+![Ceramic risk atlas showing independent service-failure impact](docs/screenshots/15-ceramic-risk.jpg)
+
+The demo requires no external API token. On free Render, SQLite files are ephemeral across deployments and instance restarts. Download JSON backups before relying on saved projects; durable production storage and authentication remain roadmap work.
+
+## From v0.4 — interactive incident design (previous interface)
 
 **Compose a failure sequence rather than choosing one canned scenario.** Drag independent fault windows on the timeline, overlap a traffic surge and component outages, and replay the computed consequences at any second.
 
@@ -43,7 +60,7 @@ SystemTwin is being developed as a **pre-production resilience rehearsal platfor
 
 The MVP validates the workflow in a reproducible model; real telemetry ingestion, shared organization workspaces and calibrated accuracy are the next milestones. No claims of paying customers or production validation are made.
 
-## Included from v0.3
+## Included from v0.3 (historical screenshots)
 
 | Capability | Engineering implementation |
 | --- | --- |
@@ -64,7 +81,7 @@ The MVP validates the workflow in a reproducible model; real telemetry ingestion
 
 A change to one service can have consequences across an entire application. SystemTwin turns abstract architecture diagrams into executable, inspectable scenarios. It helps developers, students, SREs and platform engineers understand which dependencies are fragile and which capacity changes are worth testing.
 
-## Included from v0.2
+## Included from v0.2 (historical screenshots)
 
 - **What-if studio:** run actual counterfactual simulations for candidate replica changes; compare modeled success, latency, and illustrative cost, and apply a selected strategy.
 - **Architecture templates:** Commerce API, ML inference platform, streaming platform.
@@ -90,7 +107,7 @@ A change to one service can have consequences across an entire application. Syst
 | Telemetry | Switch between request success, latency and successful throughput charts |
 | Impact assessment | Compare overall request success and peak latency against a steady-traffic baseline; identify capacity bottlenecks |
 | Workspace persistence | Save the topology and up to 15 recent run summaries and 12 named project snapshots in SQLite, isolated by anonymous browser session |
-| Reporting | Printable summary (Save as PDF), full JSON report, risk and history CSV, topology JSON |
+| Reporting | Server-generated downloadable PDF, printable summary, full JSON report, risk and history CSV, topology JSON |
 | API explorer | Interactive OpenAPI documentation and validated HTTP endpoints |
 
 ### Design a topology
@@ -109,7 +126,7 @@ The example below adds an Inventory API and a dependency from Order API, then si
 
 ![Saved scenario results in the history table](docs/screenshots/04-run-history.jpg)
 
-Screenshots are actual desktop browser captures from working versions of the MVP (v0.1–v0.4). Numbers are illustrative modeled results.
+Screenshots are actual desktop browser captures from working versions of the MVP (v0.1–v0.5; historical screenshots show older interfaces). Numbers are illustrative modeled results.
 
 ## Quick start
 
@@ -140,6 +157,37 @@ No environment variables are mandatory. The application creates the SQLite datab
 4. Try **Traffic surge**, inspect a bottleneck, increase a constrained service's capacity or replicas, and rerun.
 5. Compare results in Run history or export the current report.
 
+## API examples
+
+The same backend powers the browser and the OpenAPI explorer.
+
+```bash
+curl https://systemtwin-lrls.onrender.com/api/health
+curl https://systemtwin-lrls.onrender.com/api/template > topology.json
+```
+
+```python
+import requests
+
+base = "https://systemtwin-lrls.onrender.com"
+with requests.Session() as session:
+    topology = session.get(f"{base}/api/template").json()
+    experiment = {"topology": topology, "scenario": "outage",
+                  "target": "db", "traffic": 220, "duration": 60}
+    response = session.post(f"{base}/api/simulate", json=experiment)
+    response.raise_for_status()
+    run = response.json()
+    print(run["summary"])
+    replay = session.get(f"{base}/api/runs/{run['id']}")
+    replay.raise_for_status()
+    report = session.post(f"{base}/api/report.pdf", json=experiment)
+    report.raise_for_status()
+    with open("systemtwin-report.pdf", "wb") as file:
+        file.write(report.content)
+```
+
+Install `requests` separately for this optional example. Replaying a saved run is scoped to its original session.
+
 ## Architecture
 
 ```mermaid
@@ -157,7 +205,8 @@ flowchart LR
 
 | Layer | Technology |
 | --- | --- |
-| Frontend | Semantic HTML, modern responsive CSS, JavaScript, Canvas 2D, accessible native dialogs |
+| Frontend | Semantic HTML, modern responsive CSS, JavaScript, Canvas 2D, responsive console, self-hosted OFL fonts, accessible native dialogs |
+| Reporting | ReportLab PDF, JSON and CSV evidence export |
 | Backend | Python, FastAPI, Pydantic, Uvicorn |
 | Modeling | Topological sorting, directed acyclic graphs, deterministic time stepping, capacity and failure propagation |
 | Database | SQLite, parameterized SQL, session-scoped persistence |

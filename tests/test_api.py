@@ -66,3 +66,28 @@ class ApiTests(unittest.TestCase):
     def test_bad_target_rejected(self):
         self.payload["target"]="ghost"
         self.assertEqual(self.client.post("/api/simulate",json=self.payload).status_code,422)
+
+    def test_replay_restores_original_request_and_is_isolated(self):
+        self.payload.update(scenario="compound", target=None, faults=[{"kind":"outage","target":"db","start":10,"end":20}])
+        original = self.client.post("/api/simulate",json=self.payload).json()
+        url = "/api/runs/" + original["id"]
+        replay = self.client.get(url).json()
+        self.assertEqual(replay["frames"],original["frames"])
+        self.assertEqual(replay["request"]["faults"],self.payload["faults"])
+        self.assertTrue(self.client.get("/api/workspace").json()["runs"][0]["replayable"])
+        with TestClient(server.app) as other:
+            self.assertEqual(other.get(url).status_code,404)
+
+    def test_pdf_report_is_downloadable(self):
+        r = self.client.post("/api/report.pdf",json=self.payload)
+        self.assertEqual(r.status_code,200)
+        self.assertEqual(r.headers["content-type"],"application/pdf")
+        self.assertIn("attachment",r.headers["content-disposition"])
+        self.assertTrue(r.content.startswith(b"%PDF-"))
+
+    def test_origin_size_and_malformed_length(self):
+        self.assertEqual(self.client.post("/api/simulate",json=self.payload,headers={"origin":"https://other.invalid"}).status_code,403)
+        self.assertEqual(self.client.post("/api/simulate",content=b"x"*200001).status_code,413)
+        self.assertEqual(self.client.post("/api/simulate",content=b"{}",headers={"content-length":"invalid"}).status_code,400)
+        self.assertEqual(self.client.post("/api/simulate",json=self.payload,headers={"origin":"http://testserver"}).status_code,200)
+        self.assertIn("frame-ancestors",self.client.get("/").headers["content-security-policy"])

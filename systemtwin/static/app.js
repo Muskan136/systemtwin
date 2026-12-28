@@ -51,14 +51,14 @@ async function changeTopology(next, selected=state.selected) {
   if(state.busy){notify("Wait for the active rehearsal to finish.",true);return false;}
   stop();clearTimeout(state.saveTimer);
   if (!await persist(next)) return false;
-  state.topology=next;state.selected=selected;state.result=null;state.tick=0;state.comparison=null;state.risk=null;state.faults=null;
+  state.topology=next;state.selected=selected;state.result=null;state.tick=0;state.lastPayload=null;state.comparison=null;state.risk=null;state.faults=null;
   refreshTopology();updateFrame();updateScenario();renderAssessment();$("run-state").textContent="READY";
   notify("Topology saved. Run a rehearsal to compute new metrics.");
   return true;
 }
 function refreshTopology() {
   const tpl=state.topology;if(!tpl)return;
-  $("workspace-name").textContent=tpl.name;
+  $("workspace-name").textContent=tpl.name; $("graph-context").textContent=tpl.name+" · "+tpl.services.length+" components";
   $("graph-count").textContent=`${tpl.services.length} services · ${tpl.edges.length} links`;
   $("service-total").textContent=`of ${tpl.services.length} components`;
   let target=$("target").value;
@@ -68,14 +68,14 @@ function refreshTopology() {
   sizeStage();
   makeNodes();
   drawEdges();
-  updateInspector();
+  updateInspector();drawMinimap();
 }
 function sizeStage() {
   const wrap=$("stage-scroll"), stage=$("stage");
-  const minW=innerWidth<=560?650:610, baseW=Math.max(wrap.clientWidth,minW);
+  const minW=innerWidth<=560?690:660, baseW=Math.max(wrap.clientWidth,minW);
   stage.style.width=Math.round(baseW*state.zoom)+"px";
   stage.style.height=Math.round(wrap.clientHeight*state.zoom)+"px";
-  positionNodes();drawEdges();
+  positionNodes();drawEdges();drawMinimap();
 }
 function nodePosition(s) {
   const stage=$("stage"), node=$("nodes").querySelector(`[data-node="${s.id}"]`);
@@ -96,7 +96,7 @@ function makeNodes() {
     el.className="node healthy";el.dataset.node=s.id;el.setAttribute("aria-label","Inspect "+s.name);
     el.innerHTML=`<span class="node-title"><span class="node-type">${types[s.kind]}</span><span class="node-name">${esc(s.name)}</span><i class="dot healthy"></i></span><span class="node-sub"><span data-rps>— r/s</span><span data-replicas>${s.replicas}×</span></span><span class="node-meter"><i style="width:0"></i></span>`;
     $("nodes").append(el);
-    el.addEventListener("click",()=>{state.selected=s.id;updateNodeStates();updateInspector();drawEdges();});
+    el.addEventListener("click",()=>{state.selected=s.id;updateNodeStates();updateInspector();drawEdges();drawMinimap();});
     el.addEventListener("pointerdown",e=>{
       if(e.button!==0)return;
       const startX=e.clientX,startY=e.clientY, start=nodePosition(s);
@@ -108,7 +108,7 @@ function makeNodes() {
         moved=true;el.classList.add("dragging");
         const st=$("stage"), maxX=Math.max(1,st.clientWidth-start.w-36),maxY=Math.max(1,st.clientHeight-start.h-47);
         s.x=Math.max(0,Math.min(1,(start.left+dx-18)/maxX));s.y=Math.max(0,Math.min(1,(start.top+dy-14)/maxY));
-        positionNodes();drawEdges();
+        positionNodes();drawEdges();drawMinimap();
       };
       const end=async ()=>{
         el.removeEventListener("pointermove",move);el.removeEventListener("pointerup",end);el.removeEventListener("pointercancel",end);
@@ -175,6 +175,7 @@ function updateScenario() {
   $("event-window").textContent=!active?"No rehearsal yet":active==="baseline"?"No injected fault":active==="compound"?"Composed fault windows":active==="surge"?"Surge window 10–40s":"Fault window 10–35s";
   $("traffic-value").textContent=$("traffic").value;
   document.querySelectorAll("[data-preset]").forEach(b=>b.classList.toggle("chosen",b.dataset.preset===sc));
+  renderTimelineSegments();
 }
 function setBadge(id, text, type="") {const el=$(id);el.textContent=text;el.className="mini-badge"+(type?" "+type:"");}
 function updateFrame() {
@@ -194,7 +195,8 @@ function updateFrame() {
     $("traffic-tag").textContent=fmt(f.traffic);
     setBadge("affected-tag",f.affected?"Affected":"All healthy",f.affected?"warn":"");
   }
-  updateNodeStates();updateInspector();drawEdges();drawChart();renderEvents();filterServices();
+  updateNodeStates();updateInspector();drawEdges();drawChart();drawSparks();drawMinimap();renderEvents();filterServices();
+  $("graph-coordinates").textContent="T+"+timeText(state.tick)+" / "+timeText(state.result?.duration||60);
 }
 function updateInspector() {
   let s=service(state.selected);if(!s)return;
@@ -259,22 +261,23 @@ async function run({preview=false}={}) {
   state.busy=true;stop();$("run-main").disabled=true;$("run-side").disabled=true;$("run-state").textContent="COMPUTING";
   try{
     let sc=$("scenario").value;
-    state.result=await api("/api/simulate"+(preview?"?record=false":""),{method:"POST",body:JSON.stringify(payload())});
+    const request=payload();
+    state.result=await api("/api/simulate"+(preview?"?record=false":""),{method:"POST",body:JSON.stringify(request)});state.lastPayload=request;
     state.tick=preview&&sc!=="baseline"?20:0;
-    $("time-range").max=state.result.duration;
-    if(!preview)state.runs.unshift({id:state.result.id,created:state.result.created,scenario:sc,target:state.result.target,traffic:state.result.traffic,summary:state.result.summary});
+    setTimelineDuration(state.result.duration);
+    if(!preview)state.runs.unshift({id:state.result.id,created:state.result.created,scenario:sc,target:state.result.target,traffic:state.result.traffic,summary:state.result.summary,replayable:true});
     state.runs=state.runs.slice(0,15);renderHistory();updateFrame();renderAssessment();updateScenario();
-    if(preview){$("run-state").textContent="PAUSED";} else {start();notify("Rehearsal started. Scrub the timeline to inspect any second.");}
+    if(preview){$("run-state").textContent="PAUSED";} else if(["lab","topology"].includes(state.view)){start();notify("Rehearsal started. Scrub the timeline to inspect any second.");} else {notify("Rehearsal complete. Open Mission control to inspect results.");}
   }catch(e){notify(e.message,true);$("run-state").textContent="ERROR";}
   finally{state.busy=false;$("run-main").disabled=false;$("run-side").disabled=false;if(state.view==="composer")validateComposer();}
 }
 function renderHistory() {
   $("history-count").textContent=state.runs.length;
-  let rows=state.runs.filter(r=>scenarioName(r.scenario).toLowerCase().includes($("history-search").value.toLowerCase())).map(r=>`<tr><td>${esc(new Date(r.created*1000).toLocaleString())}</td><td>${esc(scenarioName(r.scenario))}</td><td>${fmt(r.traffic)} r/s</td><td class="${r.summary.availability>=99?"good":"bad"}">${fmt(r.summary.availability,2)}%</td><td>${fmt(r.summary.peak_latency_ms)} ms</td><td>${r.summary.affected_services}</td><td>${fmt(r.summary.failed_requests)}</td></tr>`).join("");
-  $("history-list").innerHTML=rows?`<table class="history-table"><thead><tr><th>TIME</th><th>SCENARIO</th><th>BASE TRAFFIC</th><th>SUCCESS</th><th>PEAK LATENCY</th><th>AFFECTED</th><th>FAILED REQUESTS</th></tr></thead><tbody>${rows}</tbody></table>`:'<div class="event-empty">No saved rehearsals. Run your first experiment.</div>';
+  let rows=state.runs.filter(r=>scenarioName(r.scenario).toLowerCase().includes($("history-search").value.toLowerCase())).map(r=>`<tr><td>${esc(new Date(r.created*1000).toLocaleString())}</td><td>${esc(scenarioName(r.scenario))}</td><td>${fmt(r.traffic)} r/s</td><td class="${r.summary.availability>=99?"good":"bad"}">${fmt(r.summary.availability,2)}%</td><td>${fmt(r.summary.peak_latency_ms)} ms</td><td>${r.summary.affected_services}</td><td>${fmt(r.summary.failed_requests)}</td><td><button class="btn outline tiny" data-replay="${esc(r.id)}" ${r.replayable?"":'disabled title="Recorded before replay support"'}>${r.replayable?"Replay ↗":"Summary only"}</button></td></tr>`).join("");
+  $("history-list").innerHTML=rows?`<table class="history-table"><thead><tr><th>TIME</th><th>SCENARIO</th><th>BASE TRAFFIC</th><th>SUCCESS</th><th>PEAK LATENCY</th><th>AFFECTED</th><th>FAILED REQUESTS</th><th>REPLAY</th></tr></thead><tbody>${rows}</tbody></table>`:'<div class="event-empty">No saved rehearsals. Run your first experiment.</div>';
 }
 function switchView(view) {
-  state.view=view;window.scrollTo({top:0,behavior:"instant"});document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===view));
+  state.view=view;window.scrollTo({top:0,behavior:"instant"});document.querySelectorAll("[data-view]").forEach(x=>{const active=x.dataset.view===view;x.classList.toggle("active",active);if(active)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current");});
   $("sidebar").classList.remove("open");
   $("lab-page").classList.toggle("hidden",!["lab","topology"].includes(view));$("history-page").classList.toggle("hidden",view!=="history");$("studio-page").classList.toggle("hidden",view!=="studio");
   $("composer-page").classList.toggle("hidden",view!=="composer");
@@ -286,7 +289,7 @@ function switchView(view) {
   if(view==="studio"){stop();$("crumb").textContent="What-if studio";renderCompare();return;}
   if(view==="history"){stop();$("crumb").textContent="Run history";renderHistory();return;}
   $("crumb").textContent=view==="topology"?"Topology editor":"Simulation lab";
-  $("page-title").textContent=view==="topology"?"Topology editor":"Infrastructure resilience";
+  $("page-title").innerHTML=(view==="topology"?"Architecture":"Mission control")+'<span class="title-period">.</span>';
   $("page-subtitle").textContent=view==="topology"?"Add services, connect dependencies and change replica capacity. Run a rehearsal to test your design.":"Rehearse failures, explore dependency impact and tune capacity before production.";
   requestAnimationFrame(()=>{sizeStage();updateFrame();});
 }
@@ -438,12 +441,12 @@ const jumpEvent=e=>{const row=e.target.closest("[data-event-time]");if(!row||!st
 $("events").onclick=jumpEvent;$("events").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();jumpEvent(e);}};
 $("chart").onclick=e=>{if(!state.result)return;const r=e.currentTarget.getBoundingClientRect();stop();state.tick=Math.max(0,Math.min(state.result.duration,Math.round((e.clientX-r.left-34)/(r.width-39)*state.result.duration)));updateFrame();};
 function setTheme(value,redraw=true){
-  const theme=["light","dark","graphite"].includes(value)?value:"light";
+  const theme=["light","dark","graphite"].includes(value)?value:"dark";
   document.documentElement.dataset.theme=theme;$("theme").value=theme;
-  try{localStorage.setItem("systemtwin.theme",theme);}catch(e){}
+  try{localStorage.setItem("systemtwin.appearance.v05",theme);}catch(e){}
   Object.assign(colors,{healthy:token("--green"),degraded:token("--amber"),critical:token("--red"),offline:token("--offline")});
   document.querySelector('meta[name="theme-color"]').content=token("--bg");
-  if(redraw){drawEdges();drawChart();if(state.result){updateFrame();renderAssessment();}}
+  if(redraw){drawEdges();drawChart();drawMinimap();drawSparks();if(state.result){updateFrame();renderAssessment();}}
 }
 function riskPayload(){
   return {...payload(),scenario:"baseline",target:null,faults:[]};
@@ -489,13 +492,14 @@ $("project-import").onclick=()=>$("import-file").click();
 function reportDialog(){
   if(!state.result){notify("Run a simulation to export a report.",true);return;}
   const r=state.result,s=r.summary;
-  const report={product:"SystemTwin",model:"deterministic-v1",notice:"Simulated results, not production telemetry.",topology:state.topology,run:r};
-  openModal({title:"Rehearsal report",eyebrow:"SYSTEMTWIN",html:`<article id="print-report"><h2>${esc(state.topology.name)}</h2><p class="modal-copy">${esc(scenarioName(r.scenario))} · ${fmt(r.traffic)} req/s · ${r.duration}s</p><div class="report-summary"><div><small>Average success</small><strong>${fmt(s.availability,2)}%</strong></div><div><small>Peak latency</small><strong>${fmt(s.peak_latency_ms)} ms</strong></div><div><small>Failed requests</small><strong>${fmt(s.failed_requests)}</strong></div><div><small>Affected services</small><strong>${s.affected_services}</strong></div></div><h3>Assessment</h3><p class="modal-copy">Baseline success: ${fmt(r.baseline?.availability??s.availability,2)}%. Worst success: ${fmt(s.worst_availability,2)}% at second ${s.worst_time}.</p>${s.bottlenecks.map(b=>`<p class="modal-copy"><b>${esc(b.name)}</b> — ${esc(b.reason)}. ${esc(b.recommendation)}</p>`).join("")}<p class="modal-copy"><b>Model limitations:</b> These are simulated values, not live production metrics. Cost estimates are illustrative.</p></article><div class="project-actions"><button type="button" class="btn outline" id="report-json">Download JSON</button><button type="button" class="btn primary" id="report-pdf">Print / save PDF</button></div>`,save:"Close"});
+  const report={product:"SystemTwin",model:"deterministic-v1",notice:"Simulated results, not production telemetry.",topology:state.lastPayload?.topology||state.topology,run:r};
+  openModal({title:"Rehearsal report",eyebrow:"SYSTEMTWIN",html:`<article id="print-report"><h2>${esc(state.lastPayload?.topology.name||state.topology.name)}</h2><p class="modal-copy">${esc(scenarioName(r.scenario))} · ${fmt(r.traffic)} req/s · ${r.duration}s</p><div class="report-summary"><div><small>Average success</small><strong>${fmt(s.availability,2)}%</strong></div><div><small>Peak latency</small><strong>${fmt(s.peak_latency_ms)} ms</strong></div><div><small>Failed requests</small><strong>${fmt(s.failed_requests)}</strong></div><div><small>Affected services</small><strong>${s.affected_services}</strong></div></div><h3>Assessment</h3><p class="modal-copy">Baseline success: ${fmt(r.baseline?.availability??s.availability,2)}%. Worst success: ${fmt(s.worst_availability,2)}% at second ${s.worst_time}.</p>${s.bottlenecks.map(b=>`<p class="modal-copy"><b>${esc(b.name)}</b> — ${esc(b.reason)}. ${esc(b.recommendation)}</p>`).join("")}<p class="modal-copy"><b>Model limitations:</b> These are simulated values, not live production metrics. Cost estimates are illustrative.</p></article><div class="project-actions"><button type="button" class="btn outline" id="report-json">Download JSON</button><button type="button" class="btn primary" id="report-pdf">Download PDF</button><button type="button" class="btn outline" id="report-print">Print</button></div>`,save:"Close"});
   $("report-json").onclick=()=>downloadFile("systemtwin-rehearsal-"+r.id+".json",JSON.stringify(report,null,2));
-  $("report-pdf").onclick=()=>{document.body.classList.add("printing");window.print();document.body.classList.remove("printing");};
+  $("report-pdf").onclick=async()=>{const button=$("report-pdf");if(!state.lastPayload)return;button.disabled=true;button.textContent="Generating…";try{const res=await fetch("/api/report.pdf",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(state.lastPayload)});if(!res.ok)throw Error("Report generation failed.");downloadFile("systemtwin-report.pdf",await res.blob(),"application/pdf");notify("PDF generated.");}catch(err){notify(err.message,true);}finally{button.disabled=false;button.textContent="Download PDF";}};
+  $("report-print").onclick=()=>{document.body.classList.add("printing");window.print();document.body.classList.remove("printing");};
 }
 $("theme").onchange=e=>setTheme(e.target.value);
-let initialTheme="light";try{initialTheme=localStorage.getItem("systemtwin.theme")||"light";}catch(e){}
+let initialTheme="dark";try{initialTheme=localStorage.getItem("systemtwin.appearance.v05")||"dark";}catch(e){}
 setTheme(initialTheme,false);
 // Interactive network lens and timeline controls.
 const reduceMotion=matchMedia("(prefers-reduced-motion: reduce)");
@@ -625,5 +629,85 @@ $("composer-traffic").oninput=e=>{$("traffic").value=e.target.value;$("composer-
 $("fault-add").onclick=()=>{const faults=ensureFaults();if(faults.length<5){const target=state.topology.services.find(n=>!faults.some(f=>f.target===n.id))?.id||state.topology.entry;faults.push({kind:"slowdown",target,start:25,end:50});renderComposer();}};
 $("composer-run").onclick=()=>{if(!validateComposer())return;$("scenario").value="compound";updateScenario();switchView("lab");run();};
 $("edit-incident").onclick=()=>switchView("composer");
+
+// The compact network overview and metric tracks are computed from the current model.
+function drawSparks(){
+  const frames=state.result?.frames||[];
+  document.querySelectorAll("[data-spark]").forEach(canvas=>{
+    const c=canvasCtx(canvas);if(!c||!frames.length)return;
+    const {ctx,w,h}=c,key=canvas.dataset.spark,vals=frames.map(f=>f[key]);
+    const min=Math.min(...vals),max=Math.max(...vals),span=Math.max(1,max-min);
+    const x=i=>3+i/Math.max(1,vals.length-1)*(w-6);
+    const y=v=>h-4-(v-min)/span*(h-8)-(min===max?(h-8)/2:0);
+    const col=key==="latency_ms"?colors.degraded:key==="affected"?colors.critical:key==="throughput"?token("--cyan"):colors.healthy;
+    const line=end=>{ctx.beginPath();for(let i=0;i<=end;i++) i?ctx.lineTo(x(i),y(vals[i])):ctx.moveTo(x(i),y(vals[i]));ctx.stroke();};
+    ctx.lineWidth=1.4;ctx.strokeStyle=col+"40";line(vals.length-1);
+    const tick=Math.min(state.tick,vals.length-1);ctx.strokeStyle=col;ctx.lineWidth=1.8;line(tick);
+    ctx.fillStyle=col;ctx.beginPath();ctx.arc(x(tick),y(vals[tick]),2.7,0,Math.PI*2);ctx.fill();
+  });
+}
+function drawMinimap(){
+  const c=canvasCtx($("minimap"));if(!c||!state.topology)return;
+  const {ctx,w,h}=c,st=$("stage"),wrap=$("stage-scroll");
+  if(!st.clientWidth||!st.clientHeight)return;
+  const sx=(w-10)/st.clientWidth,sy=(h-10)/st.clientHeight;
+  const point=s=>{const p=nodePosition(s);return [5+(p.left+p.w/2)*sx,5+(p.top+p.h/2)*sy];};
+  ctx.lineWidth=1;ctx.strokeStyle=token("--edge");
+  for(const e of state.topology.edges){const a=service(e.source),b=service(e.target);if(!a||!b)continue;const [x,y]=point(a),[xx,yy]=point(b);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(xx,yy);ctx.stroke();}
+  for(const n of state.topology.services){const [x,y]=point(n);ctx.fillStyle=colors[metric(n.id)?.state||"healthy"];ctx.fillRect(x-3,y-2,6,4);if(n.id===state.selected){ctx.strokeStyle=token("--cyan");ctx.strokeRect(x-5,y-4,10,8);}}
+  ctx.strokeStyle=token("--muted");ctx.lineWidth=1;ctx.strokeRect(5+wrap.scrollLeft*sx,5+wrap.scrollTop*sy,Math.min(w-10,wrap.clientWidth*sx),Math.min(h-10,wrap.clientHeight*sy));
+}
+function renderTimelineSegments(){
+  const r=state.result;
+  const windows=!r||r.scenario==="baseline"?[]:r.scenario==="compound"?r.faults||[]:[{kind:r.scenario,start:10,end:r.scenario==="surge"?40:35}];
+  $("timeline-segments").innerHTML=windows.map(f=>`<i style="left:${100*f.start/r.duration}%;width:${100*(f.end-f.start)/r.duration}%;background:${f.kind==="surge"?token("--cyan"):f.kind==="outage"?colors.critical:colors.degraded}"></i>`).join("");
+}
+$("minimap").onclick=e=>{
+  if(!state.topology)return;
+  const r=e.currentTarget.getBoundingClientRect(),st=$("stage"),wrap=$("stage-scroll");
+  const x=Math.max(0,Math.min(1,(e.clientX-r.left-5)/(r.width-10)))*st.clientWidth;
+  const y=Math.max(0,Math.min(1,(e.clientY-r.top-5)/(r.height-10)))*st.clientHeight;
+  if(st.clientWidth>wrap.clientWidth+2||st.clientHeight>wrap.clientHeight+2){wrap.scrollTo({left:x-wrap.clientWidth/2,top:y-wrap.clientHeight/2,behavior:reduceMotion.matches?"instant":"smooth"});}
+  else {const near=state.topology.services.reduce((a,b)=>{const d=n=>{const p=nodePosition(n);return Math.hypot(p.left+p.w/2-x,p.top+p.h/2-y);};return d(a)<d(b)?a:b;});state.selected=near.id;updateFrame();}
+};
+$("stage-scroll").addEventListener("scroll",drawMinimap,{passive:true});
+$("minimap-fit").onclick=()=>$("fit").click();
+$("brand-home").onclick=e=>{e.preventDefault();switchView("lab");};
+$("workspace-picker").onclick=templateDialog;
+$("auto-layout").onclick=async()=>{
+  if(!state.topology||state.busy)return;
+  const next=clone(state.topology),layers={},incoming={};
+  for(const n of next.services){layers[n.id]=0;incoming[n.id]=0;}
+  for(const e of next.edges)incoming[e.target]++;
+  const todo=next.services.filter(n=>incoming[n.id]===0).map(n=>n.id);
+  while(todo.length){const id=todo.shift();for(const e of next.edges.filter(e=>e.source===id)){layers[e.target]=Math.max(layers[e.target],layers[id]+1);if(--incoming[e.target]===0)todo.push(e.target);}}
+  const max=Math.max(1,...Object.values(layers));
+  for(let l=0;l<=max;l++){const group=next.services.filter(n=>layers[n.id]===l);group.forEach((n,i)=>{n.x=.015+(l/max)*.97;n.y=group.length===1?.46:.01+i/(group.length-1)*.98;});}
+  $("auto-layout").disabled=true;clearTimeout(state.saveTimer);
+  try{if(await persist(next)){state.topology=next;positionNodes();drawEdges();drawMinimap();notify("Dependency layout arranged and saved.");}}finally{$("auto-layout").disabled=false;}
+};
+window.addEventListener("resize",()=>{drawSparks();drawMinimap();});
+
+function setTimelineDuration(duration){
+  $("time-range").max=duration;
+  document.querySelector(".timeline-markers span:last-child").textContent=duration+"s";
+  document.querySelector(".clock span").textContent="/ "+timeText(duration);
+  document.querySelectorAll(".chart-foot span").forEach((el,i)=>el.textContent=Math.round(duration*i/4)+"s");
+}
+$("history-list").onclick=e=>{
+  const b=e.target.closest("[data-replay]");if(!b||b.disabled)return;
+  openModal({title:"Replay this experiment?",eyebrow:"RUN HISTORY",html:'<p class="modal-copy">Restore the saved architecture and fault schedule, then inspect the original modeled run. This replaces the active workspace topology.</p>',save:"Restore and replay",action:async()=>{
+    const r=await api("/api/runs/"+encodeURIComponent(b.dataset.replay)),p=r.request;
+    if(!await changeTopology(p.topology,p.target||p.topology.entry))return false;
+    state.lastPayload=p;state.result=r;state.tick=0;state.faults=p.duration===60&&p.scenario==="compound"?p.faults:null;
+    $("scenario").value=p.scenario;if(p.target)$("target").value=p.target;
+    if(p.traffic>Number($("traffic").max)){
+      $("traffic").max=p.traffic;$("composer-traffic").max=p.traffic;
+      document.querySelector(".range-labels span:last-child").textContent=fmt(p.traffic);
+    }
+    $("traffic").value=p.traffic;
+    setTimelineDuration(r.duration);switchView("lab");updateScenario();updateFrame();renderAssessment();$("run-state").textContent="REPLAY";notify(p.duration!==60?"Experiment restored. New rehearsals use a 60s window.":"Experiment restored. Play or scrub the original results.");return true;
+  }});
+};
 
 load();

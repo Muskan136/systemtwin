@@ -9,6 +9,9 @@ import secrets
 import sqlite3
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
+from fastapi.responses import JSONResponse
+from .reporting import render_report
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
@@ -18,7 +21,7 @@ from .simulator import SCENARIOS, SimulationRequest, Topology, default_topology,
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.getenv("SYSTEMTWIN_DB", str(Path.cwd()/"data"/"systemtwin.db")))
-app = FastAPI(title="SystemTwin API", version="0.4.0",
+app = FastAPI(title="SystemTwin API", version="0.5.0",
               description="A simulated infrastructure lab. All results are modeled, not production telemetry.")
 
 @contextmanager
@@ -33,7 +36,7 @@ def connection():
       CREATE TABLE IF NOT EXISTS runs(
         id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
         created REAL NOT NULL, scenario TEXT NOT NULL, target TEXT, traffic INTEGER NOT NULL,
-        summary TEXT NOT NULL, topology TEXT NOT NULL);
+        summary TEXT NOT NULL, topology TEXT NOT NULL, request_json TEXT);
       CREATE TABLE IF NOT EXISTS projects(
         id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
         name TEXT NOT NULL, topology TEXT NOT NULL, created REAL NOT NULL);
@@ -41,6 +44,12 @@ def connection():
       CREATE INDEX IF NOT EXISTS runs_workspace ON runs(workspace_id, created DESC);
     """)
     try:
+        if "request_json" not in {r["name"] for r in c.execute("PRAGMA table_info(runs)")}:
+            try:
+                c.execute("ALTER TABLE runs ADD COLUMN request_json TEXT")
+            except sqlite3.OperationalError:
+                if "request_json" not in {r["name"] for r in c.execute("PRAGMA table_info(runs)")}:
+                    raise
         with c:
             yield c
     finally:
@@ -64,20 +73,34 @@ def workspace_id(request: Request, response: Response) -> str:
 
 @app.middleware("http")
 async def headers(request: Request, call_next):
-    if request.method in ("POST", "PUT") and int(request.headers.get("content-length", "0") or 0) > 200_000:
-        from fastapi.responses import JSONResponse
-        return JSONResponse({"detail":"Request too large"}, status_code=413)
+    if request.method in ("POST", "PUT", "DELETE") and request.url.path.startswith("/api/"):
+        origin = request.headers.get("origin")
+        if origin:
+            parsed = urlsplit(origin)
+            if parsed.scheme not in ("http", "https") or parsed.netloc != request.url.netloc:
+                return JSONResponse({"detail":"Cross-origin mutation rejected"}, status_code=403)
+        try:
+            length = int(request.headers.get("content-length", "0") or 0)
+            if length < 0:
+                raise ValueError()
+        except ValueError:
+            return JSONResponse({"detail":"Invalid Content-Length"}, status_code=400)
+        if length > 200_000 or (request.method != "DELETE" and len(await request.body()) > 200_000):
+            return JSONResponse({"detail":"Request too large"}, status_code=413)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if not request.url.path.startswith(("/docs", "/redoc")):
+        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response
 
 @app.get("/api/health")
 def health():
-    return {"status":"ok","engine":"deterministic-v1","mode":"simulation"}
+    return {"status":"ok","engine":"deterministic-v1","mode":"simulation","version":"0.5.0"}
 
 @app.get("/api/scenarios")
 def scenarios():
@@ -88,7 +111,7 @@ def get_workspace(request: Request, response: Response):
     wid = workspace_id(request,response)
     with connection() as c:
         row = c.execute("SELECT topology FROM workspaces WHERE id=?", (wid,)).fetchone()
-        runs = c.execute("SELECT id, created, scenario, target, traffic, summary FROM runs WHERE workspace_id=? ORDER BY created DESC LIMIT 15", (wid,)).fetchall()
+        runs = c.execute("SELECT id, created, scenario, target, traffic, summary, request_json IS NOT NULL AS replayable FROM runs WHERE workspace_id=? ORDER BY created DESC LIMIT 15", (wid,)).fetchall()
     return {"topology":json.loads(row["topology"]),"runs":[{**dict(r), "summary":json.loads(r["summary"])} for r in runs]}
 
 @app.put("/api/workspace")
@@ -106,14 +129,36 @@ def run_simulation(payload: SimulationRequest, request: Request, response: Respo
     created = time.time()
     if record:
         with connection() as c:
-            c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,?)",
+            c.execute("INSERT INTO runs(id,workspace_id,created,scenario,target,traffic,summary,topology,request_json) VALUES(?,?,?,?,?,?,?,?,?)",
                       (run_id,wid,created,payload.scenario,payload.target,payload.traffic,
-                       json.dumps(result["summary"]),payload.topology.model_dump_json()))
+                       json.dumps(result["summary"]),payload.topology.model_dump_json(),payload.model_dump_json()))
             c.execute("DELETE FROM runs WHERE workspace_id=? AND id NOT IN (SELECT id FROM runs WHERE workspace_id=? ORDER BY created DESC LIMIT 15)",(wid,wid))
+    return simulation_response(payload, result, run_id, created)
+
+def simulation_response(payload, result, run_id, created):
     baseline = simulate(payload.model_copy(update={"scenario":"baseline","target":None,"faults":[]})) if payload.scenario != "baseline" else result
     # Thin baseline series for chart overlays, without duplicating node frames.
     baseline_series = [{k:f[k] for k in ("time","availability","latency_ms","throughput")} for f in baseline["frames"]]
     return {**result, "baseline":baseline["summary"], "baseline_series": baseline_series, "id":run_id, "created":created}
+
+@app.get("/api/runs/{run_id}")
+def replay_run(run_id: str, request: Request, response: Response):
+    wid = workspace_id(request, response)
+    with connection() as c:
+        row = c.execute("SELECT request_json, created FROM runs WHERE id=? AND workspace_id=?", (run_id,wid)).fetchone()
+    if not row:
+        raise HTTPException(404, "Rehearsal not found")
+    if not row["request_json"]:
+        raise HTTPException(409, "This rehearsal predates replay support")
+    payload = SimulationRequest.model_validate_json(row["request_json"])
+    return {**simulation_response(payload, simulate(payload), run_id, row["created"]), "request":payload.model_dump()}
+
+@app.post("/api/report.pdf")
+def pdf_report(payload: SimulationRequest):
+    result = simulate(payload)
+    baseline = simulate(payload.model_copy(update={"scenario":"baseline", "target":None, "faults":[]}))
+    pdf = render_report(payload, result, baseline)
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition":"attachment; filename=systemtwin-report.pdf"})
 
 @app.get("/api/templates")
 def templates():
