@@ -7,7 +7,7 @@ const types = {gateway:"GW",service:"SV",cache:"RC",database:"DB",queue:"EQ",wor
 const token = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const colors = {healthy:"#46d9b1",degraded:"#fbbf69",critical:"#f97082",offline:"#ac8cab"};
 const state = {topology:null, scenarios:{}, runs:[], result:null, tick:0, selected:"db", playing:false,
-  timer:null, speed:1, zoom:1, chart:"availability", view:"lab", busy:false, saveTimer:null, trace:"all", faults:null};
+  graph3d:false, timer:null, speed:1, zoom:1, chart:"availability", view:"lab", busy:false, saveTimer:null, trace:"all", faults:null};
 let toastTimer, modalAction=null;
 async function api(url, options={}) {
   let res = await fetch(url,{...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});
@@ -39,6 +39,8 @@ async function load() {
     $("target").value=state.selected;
     updateScenario(); renderHistory();
     await run({preview:true});
+    const requested=new URLSearchParams(location.search).get("view");
+    if(["lab","topology","composer","risk","studio","projects","history"].includes(requested))switchView(requested);
   } catch(err) { $("api-text").textContent="Engine unavailable";$("api-lamp").style.background=colors.critical;notify(err.message,true); }
 }
 function setSaveStatus(msg) {$("save-status").textContent=msg;}
@@ -64,14 +66,16 @@ function refreshTopology() {
   let target=$("target").value;
   $("target").innerHTML=tpl.services.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
   $("target").value=service(target)?target:(service(state.selected)?state.selected:tpl.entry);
+  $("scene-service").innerHTML=tpl.services.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
   if(!service(state.selected))state.selected=tpl.entry;
   sizeStage();
   makeNodes();
   drawEdges();
-  updateInspector();drawMinimap();
+  updateInspector();drawMinimap();publishScene();
 }
 function sizeStage() {
   const wrap=$("stage-scroll"), stage=$("stage");
+  if(!wrap.clientWidth||!wrap.clientHeight)return;
   const minW=innerWidth<=560?690:660, baseW=Math.max(wrap.clientWidth,minW);
   stage.style.width=Math.round(baseW*state.zoom)+"px";
   stage.style.height=Math.round(wrap.clientHeight*state.zoom)+"px";
@@ -197,6 +201,7 @@ function updateFrame() {
   }
   updateNodeStates();updateInspector();drawEdges();drawChart();drawSparks();drawMinimap();renderEvents();filterServices();
   $("graph-coordinates").textContent="T+"+timeText(state.tick)+" / "+timeText(state.result?.duration||60);
+  publishScene();
 }
 function updateInspector() {
   let s=service(state.selected);if(!s)return;
@@ -277,12 +282,16 @@ function renderHistory() {
   $("history-list").innerHTML=rows?`<table class="history-table"><thead><tr><th>TIME</th><th>SCENARIO</th><th>BASE TRAFFIC</th><th>SUCCESS</th><th>PEAK LATENCY</th><th>AFFECTED</th><th>FAILED REQUESTS</th><th>REPLAY</th></tr></thead><tbody>${rows}</tbody></table>`:'<div class="event-empty">No saved rehearsals. Run your first experiment.</div>';
 }
 function switchView(view) {
-  state.view=view;window.scrollTo({top:0,behavior:"instant"});document.querySelectorAll("[data-view]").forEach(x=>{const active=x.dataset.view===view;x.classList.toggle("active",active);if(active)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current");});
+  const prior=state.view;state.view=view;window.scrollTo({top:0,behavior:"instant"});document.querySelectorAll("[data-view]").forEach(x=>{const active=x.dataset.view===view;x.classList.toggle("active",active);if(active)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current");});
   $("sidebar").classList.remove("open");
   $("lab-page").classList.toggle("hidden",!["lab","topology"].includes(view));$("history-page").classList.toggle("hidden",view!=="history");$("studio-page").classList.toggle("hidden",view!=="studio");
   $("composer-page").classList.toggle("hidden",view!=="composer");
   if(!["lab","topology"].includes(view))setFocusMap(false);
   $("risk-page").classList.toggle("hidden",view!=="risk");$("projects-page").classList.toggle("hidden",view!=="projects");
+  if(!["lab","topology"].includes(view))publishScene(false);
+  if(prior!==view&&!reduceMotion.matches){const active=document.querySelector(".page:not(.hidden)");active?.animate([{opacity:.5,transform:"translateY(8px)"},{opacity:1,transform:"translateY(0)"}],{duration:220,easing:"cubic-bezier(.2,.8,.2,1)"});}
+  const url=new URL(location.href);if(url.pathname==="/workspace"){if(view==="lab")url.searchParams.delete("view");else url.searchParams.set("view",view);history.replaceState(null,"",url);}
+
   if(view==="composer"){stop();$("crumb").textContent="Incident composer";renderComposer();return;}
   if(view==="risk"){stop();$("crumb").textContent="Dependency risk";renderRisk();return;}
   if(view==="projects"){stop();$("crumb").textContent="Saved projects";renderProjects();return;}
@@ -441,9 +450,9 @@ const jumpEvent=e=>{const row=e.target.closest("[data-event-time]");if(!row||!st
 $("events").onclick=jumpEvent;$("events").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();jumpEvent(e);}};
 $("chart").onclick=e=>{if(!state.result)return;const r=e.currentTarget.getBoundingClientRect();stop();state.tick=Math.max(0,Math.min(state.result.duration,Math.round((e.clientX-r.left-34)/(r.width-39)*state.result.duration)));updateFrame();};
 function setTheme(value,redraw=true){
-  const theme=["light","dark","graphite"].includes(value)?value:"dark";
+  const theme=["light","dark","graphite"].includes(value)?value:"light";
   document.documentElement.dataset.theme=theme;$("theme").value=theme;
-  try{localStorage.setItem("systemtwin.appearance.v05",theme);}catch(e){}
+  try{localStorage.setItem("systemtwin.appearance.v06",theme);}catch(e){}
   Object.assign(colors,{healthy:token("--green"),degraded:token("--amber"),critical:token("--red"),offline:token("--offline")});
   document.querySelector('meta[name="theme-color"]').content=token("--bg");
   if(redraw){drawEdges();drawChart();drawMinimap();drawSparks();if(state.result){updateFrame();renderAssessment();}}
@@ -499,7 +508,7 @@ function reportDialog(){
   $("report-print").onclick=()=>{document.body.classList.add("printing");window.print();document.body.classList.remove("printing");};
 }
 $("theme").onchange=e=>setTheme(e.target.value);
-let initialTheme="dark";try{initialTheme=localStorage.getItem("systemtwin.appearance.v05")||"dark";}catch(e){}
+let initialTheme="light";try{initialTheme=localStorage.getItem("systemtwin.appearance.v06")||"light";}catch(e){}
 setTheme(initialTheme,false);
 // Interactive network lens and timeline controls.
 const reduceMotion=matchMedia("(prefers-reduced-motion: reduce)");
@@ -672,7 +681,7 @@ $("minimap").onclick=e=>{
 };
 $("stage-scroll").addEventListener("scroll",drawMinimap,{passive:true});
 $("minimap-fit").onclick=()=>$("fit").click();
-$("brand-home").onclick=e=>{e.preventDefault();switchView("lab");};
+
 $("workspace-picker").onclick=templateDialog;
 $("auto-layout").onclick=async()=>{
   if(!state.topology||state.busy)return;
@@ -684,7 +693,7 @@ $("auto-layout").onclick=async()=>{
   const max=Math.max(1,...Object.values(layers));
   for(let l=0;l<=max;l++){const group=next.services.filter(n=>layers[n.id]===l);group.forEach((n,i)=>{n.x=.015+(l/max)*.97;n.y=group.length===1?.46:.01+i/(group.length-1)*.98;});}
   $("auto-layout").disabled=true;clearTimeout(state.saveTimer);
-  try{if(await persist(next)){state.topology=next;positionNodes();drawEdges();drawMinimap();notify("Dependency layout arranged and saved.");}}finally{$("auto-layout").disabled=false;}
+  try{if(await persist(next)){state.topology=next;positionNodes();drawEdges();drawMinimap();publishScene();notify("Dependency layout arranged and saved.");}}finally{$("auto-layout").disabled=false;}
 };
 window.addEventListener("resize",()=>{drawSparks();drawMinimap();});
 
@@ -709,5 +718,25 @@ $("history-list").onclick=e=>{
     setTimelineDuration(r.duration);switchView("lab");updateScenario();updateFrame();renderAssessment();$("run-state").textContent="REPLAY";notify(p.duration!==60?"Experiment restored. New rehearsals use a 60s window.":"Experiment restored. Play or scrub the original results.");return true;
   }});
 };
+
+function publishScene(enabled=state.graph3d&&["lab","topology"].includes(state.view)){
+  const node=$("scene-service");
+  if(node&&service(state.selected))node.value=state.selected;
+  window.dispatchEvent(new CustomEvent("systemtwin:scene",{detail:{enabled,topology:state.topology,frame:frame(),selected:state.selected,theme:document.documentElement.dataset.theme,playing:state.playing}}));
+}
+function toggleScene(){
+  state.graph3d=!state.graph3d;
+  const panel=document.querySelector(".topology-panel");
+  panel.classList.toggle("scene-active",state.graph3d);
+  $("twin3d").hidden=!state.graph3d;
+  document.querySelector(".scene-service-control").hidden=!state.graph3d;
+  $("scene-toggle").setAttribute("aria-pressed",String(state.graph3d));
+  $("scene-toggle").setAttribute("aria-label",state.graph3d?"Switch to 2D network view":"Switch to 3D network view");
+  $("scene-toggle").innerHTML=state.graph3d?'3D <span>↗</span> 2D':'2D <span>↗</span> 3D';
+  if(state.graph3d){publishScene();}else{publishScene(false);requestAnimationFrame(()=>{sizeStage();updateFrame();});}
+}
+$("scene-toggle").onclick=toggleScene;
+$("scene-service").onchange=e=>{state.selected=e.target.value;updateFrame();};
+window.addEventListener("systemtwin:inspect",e=>{if(state.graph3d&&service(e.detail)){state.selected=e.detail;updateFrame();}});
 
 load();

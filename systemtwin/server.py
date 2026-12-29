@@ -10,7 +10,7 @@ import sqlite3
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
 from .reporting import render_report
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -21,7 +21,7 @@ from .simulator import SCENARIOS, SimulationRequest, Topology, default_topology,
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.getenv("SYSTEMTWIN_DB", str(Path.cwd()/"data"/"systemtwin.db")))
-app = FastAPI(title="SystemTwin API", version="0.5.0",
+app = FastAPI(title="SystemTwin API", version="0.6.0",
               description="A simulated infrastructure lab. All results are modeled, not production telemetry.")
 
 @contextmanager
@@ -100,7 +100,7 @@ async def headers(request: Request, call_next):
 
 @app.get("/api/health")
 def health():
-    return {"status":"ok","engine":"deterministic-v1","mode":"simulation","version":"0.5.0"}
+    return {"status":"ok","engine":"deterministic-v1","mode":"simulation","version":"0.6.0"}
 
 @app.get("/api/scenarios")
 def scenarios():
@@ -213,5 +213,16 @@ def clear_runs(request: Request, response: Response):
     with connection() as c:
         c.execute("DELETE FROM runs WHERE workspace_id=?", (wid,))
     return {"cleared":True}
+
+@app.get("/", include_in_schema=False)
+def product_home():
+    experience = ROOT / "static" / "experience" / "index.html"
+    # The Docker build generates the React product shell. Source-only launches
+    # still offer the fully functional engineering workspace.
+    return FileResponse(experience if experience.is_file() else ROOT / "static" / "index.html")
+
+@app.get("/workspace", include_in_schema=False)
+def engineering_workspace():
+    return FileResponse(ROOT / "static" / "index.html")
 
 app.mount("/", StaticFiles(directory=ROOT/"static", html=True), name="frontend")

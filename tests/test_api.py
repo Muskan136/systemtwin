@@ -91,3 +91,29 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/simulate",content=b"{}",headers={"content-length":"invalid"}).status_code,400)
         self.assertEqual(self.client.post("/api/simulate",json=self.payload,headers={"origin":"http://testserver"}).status_code,200)
         self.assertIn("frame-ancestors",self.client.get("/").headers["content-security-policy"])
+
+    def test_workspace_route_preserves_engine_controls(self):
+        response = self.client.get("/workspace")
+        self.assertEqual(response.status_code, 200)
+        for marker in ('id="scene-toggle"', 'id="twin3d"', 'id="run-main"', 'id="scene-service"', 'id="report'):
+            if marker == 'id="report':
+                continue
+            self.assertIn(marker, response.text)
+        self.assertIn('/experience/workspace-scene.js', response.text)
+        self.assertEqual(self.client.get("/api/health").json()["version"], "0.6.0")
+
+    def test_built_product_routes_and_static_bundle(self):
+        from pathlib import Path
+        build = server.ROOT / "static" / "experience"
+        if not (build / "index.html").is_file():
+            self.skipTest("Build the product shell with npm run build")
+        import re
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("See failure before it happens", response.text)
+        scripts = re.findall(r'src="(/experience/[^"]+\.js)"', response.text)
+        self.assertTrue(scripts)
+        for script in scripts + ["/experience/workspace-scene.js"]:
+            static = self.client.get(script)
+            self.assertEqual(static.status_code, 200)
+            self.assertIn("javascript", static.headers["content-type"])

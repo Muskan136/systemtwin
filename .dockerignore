@@ -4,3 +4,6 @@ data
 __pycache__
 docs/screenshots
 test-results
+
+node_modules
+systemtwin/static/experience

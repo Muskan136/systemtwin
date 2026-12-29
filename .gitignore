@@ -8,3 +8,5 @@ data/
 node_modules/
 test-results/
 .DS_Store
+
+systemtwin/static/experience/

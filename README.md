@@ -2,17 +2,41 @@
 
 **Rehearse infrastructure failures before they happen.**
 
-[Live application](https://systemtwin-lrls.onrender.com) · [Live API explorer](https://systemtwin-lrls.onrender.com/docs) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md)
+[Live product experience](https://systemtwin-lrls.onrender.com) · [Simulation workspace](https://systemtwin-lrls.onrender.com/workspace) · [Live API explorer](https://systemtwin-lrls.onrender.com/docs) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md)
 
 ![CI](https://github.com/Muskan136/systemtwin/actions/workflows/ci.yml/badge.svg)
 
-SystemTwin is an interactive infrastructure resilience lab for designing service dependency graphs, injecting faults, and comparing modeled system performance before making architecture decisions. The application connects a FastAPI simulation engine, a SQLite workspace and a responsive interactive operations console.
+SystemTwin is an interactive infrastructure resilience lab for designing service dependency graphs, injecting faults, and comparing modeled system performance before making architecture decisions. The application connects a FastAPI simulation engine, a SQLite workspace and a React/TypeScript interactive product experience and responsive operations console.
 
 > **Status:** Working MVP · deterministic simulation, not a connected production digital twin. No API key or cloud account required to run locally.
 
-![SystemTwin v0.5 — Signal mission control, fault trace, real metric sparklines and a network overview](docs/screenshots/13-signal-console.jpg)
+![SystemTwin v0.6 — interactive product experience with backend-computed infrastructure telemetry](docs/screenshots/16-product-experience.jpg)
 
-## New in v0.5 — Mission control
+## New in v0.6 — The virtual infrastructure experience
+
+SystemTwin now separates its product storytelling from its engineering workspace, with one FastAPI simulation backend shared by both.
+
+- **Interactive architectural model:** orbit a live, selectable three-dimensional service topology. React Three Fiber and Three.js render meshes, network connections, service status and data pulses with WebGL; a perspective-projected Canvas renderer supports devices without WebGL.
+- **Real scenario playground:** switch baseline, PostgreSQL outage and traffic surge; play or scrub the actual API-computed time series; inspect any service. Landing previews do not record a saved run.
+- **Motion system:** GSAP and ScrollTrigger, Framer Motion, Lenis, cursor-responsive magnetic controls, and reduced-motion alternatives.
+- **Engineering workspace:** restructured navigation and responsive visual hierarchy, Cloud, Midnight and Indigo appearances, editable 2D and interactive 3D network views, keyboard-accessible controls and deep links to analysis.
+- **Delivery:** TypeScript type checking and Vite production build in CI, a multi-stage Docker build, preserved FastAPI endpoints and SQLite storage.
+
+![Interactive 3D simulation workspace, service selection and actual telemetry](docs/screenshots/17-workspace-orbit.jpg)
+
+![Interactive workflow storytelling and linked simulation results](docs/screenshots/18-workflow-story.jpg)
+
+### Architecture at a glance
+
+```text
+React / TypeScript product experience ──┐
+Three.js / Canvas 3D workspace ─────────┼── FastAPI ── deterministic simulator
+Editable JavaScript operations console ─┘       └── SQLite / PDF reports
+```
+
+## From v0.5 — Mission control (previous interface)
+
+![SystemTwin v0.5 — Signal mission control, fault trace, real metric sparklines and a network overview](docs/screenshots/13-signal-console.jpg)
 
 A ground-up interface redesign built around an interactive network twin: custom self-hosted Space Grotesk, DM Sans and DM Mono typography, horizontal workspace navigation, crisp data-dense layout, and three distinct palettes — Signal, Ceramic and Ultraviolet.
 
@@ -43,7 +67,7 @@ The demo requires no external API token. On free Render, SQLite files are epheme
 
 ### Try the interactive demo
 
-1. Open [SystemTwin](https://systemtwin-lrls.onrender.com), choose an appearance, and open **Incident composer**.
+1. Open the [workspace](https://systemtwin-lrls.onrender.com/workspace), choose an appearance, and open **Incident composer**.
 2. Overlap a PostgreSQL outage and a traffic surge. Move their time handles and click **Rehearse incident**.
 3. Select PostgreSQL, click **Upstream**, and expand the map to isolate its dependency chain.
 4. Jump to the next state change, examine the telemetry baseline, and open What-if studio to compare changes.
@@ -126,11 +150,11 @@ The example below adds an Inventory API and a dependency from Order API, then si
 
 ![Saved scenario results in the history table](docs/screenshots/04-run-history.jpg)
 
-Screenshots are actual desktop browser captures from working versions of the MVP (v0.1–v0.5; historical screenshots show older interfaces). Numbers are illustrative modeled results.
+Screenshots are actual desktop browser captures from working versions of the MVP (v0.1–v0.6; historical screenshots show older interfaces). Numbers are illustrative modeled results.
 
 ## Quick start
 
-**Prerequisites:** Python 3.12 recommended; Git optional. Node is only needed for the optional development launcher and JavaScript syntax check.
+**Prerequisites:** Python 3.12 recommended; Git optional. Node.js 22 (22.12+) and npm are required to build the product experience. The Python-only source fallback serves the engineering workspace.
 
 Download or clone the repository, then open a terminal inside the project directory.
 
@@ -141,11 +165,13 @@ source .venv/bin/activate
 # Windows PowerShell (instead of the line above)
 # .\.venv\Scripts\Activate.ps1
 
+npm ci
+npm run build
 python -m pip install -r requirements.txt
 python -m uvicorn systemtwin.server:app --host 127.0.0.1 --port 8000
 ```
 
-Open **http://127.0.0.1:8000**. Interactive API docs: **http://127.0.0.1:8000/docs**.
+Open **http://127.0.0.1:8000**. Workspace: **http://127.0.0.1:8000/workspace**. Interactive API docs: **http://127.0.0.1:8000/docs**.
 
 No environment variables are mandatory. The application creates the SQLite database in `data/systemtwin.db` automatically.
 
@@ -205,7 +231,7 @@ flowchart LR
 
 | Layer | Technology |
 | --- | --- |
-| Frontend | Semantic HTML, modern responsive CSS, JavaScript, Canvas 2D, responsive console, self-hosted OFL fonts, accessible native dialogs |
+| Frontend | React, TypeScript, Vite, GSAP, ScrollTrigger, Framer Motion, Lenis, Three.js, React Three Fiber, WebGL/Canvas fallback, responsive custom CSS, self-hosted OFL fonts, accessible native controls |
 | Reporting | ReportLab PDF, JSON and CSV evidence export |
 | Backend | Python, FastAPI, Pydantic, Uvicorn |
 | Modeling | Topological sorting, directed acyclic graphs, deterministic time stepping, capacity and failure propagation |
@@ -333,12 +359,14 @@ See [API guide](docs/API.md) for a complete simulation request. Use `?record=fal
 ## Tests
 
 ```bash
+npm ci
+npm run check
+npm run build
 python -m pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
-node --check systemtwin/static/app.js
 ```
 
-The automated suite includes 26 simulator, counterfactual, template and API tests. It covers deterministic baseline behavior, surge saturation, outages and recovery, slowdown, replica loss, capacity adjustments, graph validation, persistence, session isolation, history deletion, preview runs, risk sweep reproducibility, snapshot isolation, compound timeline recovery, input conflicts and baseline series. A GitHub Actions workflow runs the suite on pushes and pull requests.
+The automated suite includes 31 simulator, counterfactual, template, API and routing tests. It covers deterministic baseline behavior, surge saturation, outages and recovery, slowdown, replica loss, capacity adjustments, graph validation, persistence, session isolation, history deletion, preview runs, risk sweep reproducibility, snapshot isolation, compound timeline recovery, input conflicts and baseline series. A GitHub Actions workflow runs the suite on pushes and pull requests.
 
 ## Deploy
 
