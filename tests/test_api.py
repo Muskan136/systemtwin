@@ -99,8 +99,10 @@ class ApiTests(unittest.TestCase):
             if marker == 'id="report':
                 continue
             self.assertIn(marker, response.text)
-        self.assertIn('/experience/workspace-scene.js', response.text)
-        self.assertEqual(self.client.get("/api/health").json()["version"], "0.8.0")
+        self.assertIn('/experience/workspace-scene.js?v=0.8.1', response.text)
+        self.assertIn('/app.js?v=0.8.1', response.text)
+        self.assertIn('must-revalidate', self.client.get('/app.js?v=0.8.1').headers['cache-control'])
+        self.assertEqual(self.client.get("/api/health").json()["version"], "0.8.1")
 
     def test_built_product_routes_and_static_bundle(self):
         from pathlib import Path

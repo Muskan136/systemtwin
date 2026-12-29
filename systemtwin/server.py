@@ -27,7 +27,7 @@ from .simulator import SCENARIOS, SimulationRequest, Topology, default_topology,
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.getenv("SYSTEMTWIN_DB", str(Path.cwd()/"data"/"systemtwin.db")))
-app = FastAPI(title="SystemTwin API", version="0.8.0",
+app = FastAPI(title="SystemTwin API", version="0.8.1",
               description="A simulated infrastructure lab. All results are modeled, not production telemetry.")
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -181,6 +181,8 @@ async def headers(request: Request, call_next):
         response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
+    elif request.url.path in ("/app.js", "/style.css", "/workspace.css", "/experience/workspace-scene.js"):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
     return response
 
 @app.get("/api/health")
@@ -191,7 +193,7 @@ def health():
                 c.execute("SELECT 1").fetchone()
         except Exception:
             return JSONResponse({"status":"unavailable","database":"unavailable"},status_code=503)
-    return {"status":"ok","engine":"deterministic-v1","mode":"simulation","version":"0.8.0"}
+    return {"status":"ok","engine":"deterministic-v1","mode":"simulation","version":"0.8.1"}
 
 @app.get("/api/scenarios")
 def scenarios():
