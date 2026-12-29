@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#eef1f7">
+  <meta name="theme-color" content="#edf0e7">
   <meta name="description" content="Rehearse infrastructure failures in a safe interactive simulation.">
   <title>SystemTwin — Rehearsal workspace</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -13,27 +13,27 @@
   <script type="module" src="/experience/workspace-scene.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#lab-page">Skip to workspace</a>
+  <a class="skip-link" href="#workspace-main">Skip to workspace</a>
   <div class="shell">
     <header class="topbar">
       <a class="brand" href="/" id="brand-home" aria-label="SystemTwin product home"><span class="brand-twin"><i></i><i></i></span><span>systemtwin<span class="brand-accent">.</span></span></a>
       <div class="header-divider"></div>
       <button class="workspace-select" id="workspace-picker" title="Choose an architecture"><span class="workspace-icon">S</span><span><small>WORKSPACE</small><b id="workspace-name">Commerce API</b></span><span class="workspace-caret">⌄</span></button>
-      <div class="top-actions"><button class="btn ghost tiny command-trigger" id="command" aria-label="Open command palette">⌘ <span>Search actions</span> <kbd>Ctrl K</kbd></button><label class="theme-control"><span class="theme-symbol" aria-hidden="true">◐</span><select id="theme" aria-label="Appearance"><option value="light">Cloud</option><option value="dark">Midnight</option><option value="graphite">Indigo</option></select></label><button class="btn outline tiny" id="download" title="Export current run report">↓ Export report</button><button class="avatar" id="profile" aria-label="Account and session">ST</button><button class="icon mobile-toggle" id="mobile-toggle" aria-label="Toggle navigation">☰</button></div>
+      <div class="top-actions"><button class="icon rail-toggle" id="rail-toggle" title="Collapse navigation" aria-label="Collapse navigation" aria-pressed="false">☷</button><button class="btn ghost tiny command-trigger" id="command" aria-label="Open command palette">⌘ <span>Search actions</span> <kbd>Ctrl K</kbd></button><label class="theme-control"><span class="theme-symbol" aria-hidden="true">◐</span><select id="theme" aria-label="Appearance"><option value="light">Mineral</option><option value="dark">Carbon</option><option value="graphite">Aubergine</option></select></label><button class="btn outline tiny" id="download" title="Export current run report">↓ Export report</button><button class="avatar" id="profile" aria-label="Account and session">ST</button><button class="icon mobile-toggle" id="mobile-toggle" aria-label="Toggle navigation">☰</button></div>
     </header>
     <aside class="sidebar" id="sidebar">
-      <div class="workspace-nav-heading"><span>REHEARSAL LAB</span><small>Virtual infrastructure</small></div><nav aria-label="Workspace navigation">
-        <button class="nav-item active" data-view="lab"><span class="nav-icon">⌘</span><span>Mission control</span></button>
-        <button class="nav-item" data-view="topology"><span class="nav-icon">◇</span><span>Architecture</span></button>
-        <button class="nav-item" data-view="composer"><span class="nav-icon">≋</span><span>Incidents</span></button>
-        <div class="nav-section-caption">ANALYSIS</div><button class="nav-item" data-view="risk"><span class="nav-icon">◎</span><span>Risk map</span></button>
-        <button class="nav-item" data-view="studio"><span class="nav-icon">⇄</span><span>Optimizer</span></button>
-        <div class="nav-section-caption">LIBRARY</div><button class="nav-item" data-view="traces"><span class="nav-icon">⇡</span><span>Trace import</span></button><button class="nav-item" data-view="projects"><span class="nav-icon">▤</span><span>Projects</span></button>
-        <button class="nav-item" data-view="history"><span class="nav-icon">◷</span><span>History</span><span class="nav-count" id="history-count">0</span></button>
+      <div class="workspace-nav-heading"><span>THE ATLAS</span><small>Infrastructure lab</small></div><nav aria-label="Workspace navigation">
+        <button class="nav-item active" data-view="lab" aria-label="Mission control" title="Mission control"><span class="nav-icon">⌘</span><span>Mission control</span></button>
+        <button class="nav-item" data-view="topology" aria-label="Architecture" title="Architecture"><span class="nav-icon">◇</span><span>Architecture</span></button>
+        <button class="nav-item" data-view="composer" aria-label="Incidents" title="Incidents"><span class="nav-icon">≋</span><span>Incidents</span></button>
+        <div class="nav-section-caption">ANALYSIS</div><button class="nav-item" data-view="risk" aria-label="Risk map" title="Risk map"><span class="nav-icon">◎</span><span>Risk map</span></button>
+        <button class="nav-item" data-view="investigate" aria-label="Investigation" title="Investigation"><span class="nav-icon">⦿</span><span>Investigation</span></button><button class="nav-item" data-view="studio" aria-label="Optimizer" title="Optimizer"><span class="nav-icon">⇄</span><span>Optimizer</span></button>
+        <div class="nav-section-caption">LIBRARY</div><button class="nav-item" data-view="traces" aria-label="Trace import" title="Trace import"><span class="nav-icon">⇡</span><span>Trace import</span></button><button class="nav-item" data-view="projects" aria-label="Projects" title="Projects"><span class="nav-icon">▤</span><span>Projects</span></button>
+        <button class="nav-item" data-view="history" aria-label="History" title="History"><span class="nav-icon">◷</span><span>History</span><span class="nav-count" id="history-count">0</span></button>
       </nav>
       <div class="workspace-sidebar-footer"><a class="back-product" href="/">← Product overview</a><div class="console-status"><span class="lamp" id="api-lamp"></span><b id="api-text">Connecting…</b><span class="status-separator"></span><span>Sandbox</span><a href="/docs" target="_blank" rel="noopener" title="API explorer">API ↗</a><button class="icon" id="guide-button" title="How it works" aria-label="How it works">?</button></div></div>
     </aside>
-    <main class="main">
+    <main class="main" id="workspace-main" tabindex="-1">
       <div class="crumb" hidden><b id="crumb">Mission control</b></div>
       <div class="page" id="lab-page">
         <section class="page-head"><div><div class="page-kicker"><span class="live-dot"></span> REHEARSAL / VIRTUAL INFRASTRUCTURE <span id="workspace-label"></span></div><h1 id="page-title">Mission control<span class="title-period">.</span></h1><p id="page-subtitle">Run experiments against your architecture without touching production.</p></div><div class="head-actions"><span class="save-status" id="save-status">Workspace ready</span><button class="btn outline" id="templates">◈ Templates</button><button class="btn outline" id="reset-topology">Reset</button><button class="btn primary" id="run-main"><span>▶</span> Run simulation</button></div></section>
@@ -84,7 +84,14 @@
           <section class="panel events-panel"><div class="panel-head"><div><div class="panel-title"><span class="panel-symbol">◉</span><h2>Transition log</h2></div><p>Service state transitions</p></div><span class="outline-badge" id="event-count">0 EVENTS</span></div><div class="event-list" id="events"></div></section>
           <section class="panel analysis-panel"><div class="panel-head"><div><div class="panel-title"><span class="panel-symbol">◈</span><h2>Impact assessment</h2></div><p>Explainable, rule-based findings from the full simulation</p></div><span class="outline-badge">MODEL RESULTS</span></div><div class="slo-summary" id="slo-summary"></div><div class="assessment" id="assessment"></div></section>
         </div>
-        <footer>SystemTwin v0.7 · Modeled infrastructure. No production systems are affected. <a href="/docs" target="_blank" rel="noopener">API documentation ↗</a></footer>
+        <footer>SystemTwin v0.8 · Modeled infrastructure. No production systems are affected. <a href="/docs" target="_blank" rel="noopener">API documentation ↗</a></footer>
+      </div>
+      <div class="page hidden" id="investigate-page">
+        <section class="page-head"><div><div class="page-kicker"><span class="live-dot"></span> CONTROLLED COUNTERFACTUAL EXPERIMENT</div><h1>Incident investigation<span class="title-period">.</span></h1><p>Remove each injected fault individually to measure the impact it contributed to your rehearsal.</p></div><button class="btn primary" id="investigate-run">Run investigation ↗</button></section>
+        <div id="investigate-context" class="investigate-context"></div>
+        <section class="panel investigation-hero"><div class="investigation-intro"><div><span class="eyebrow">INCIDENT REPLAY</span><h2>Isolate the signal.</h2><p>Scrub the timeline and select a counterfactual to compare the same system with that fault removed.</p></div><div class="investigation-readout" id="investigate-readout">—</div></div><div id="investigate-chart" class="investigate-chart" role="img" aria-label="Counterfactual request success timeline"></div><div class="investigation-slider"><span>0s</span><input type="range" id="investigate-time" min="0" max="60" value="0" aria-label="Investigation time" disabled><span>60s</span></div><div class="investigate-legend"><span><i></i> Observed rehearsal</span><span><i></i> No-fault baseline</span><span><i></i> Selected counterfactual</span></div></section>
+        <div class="investigate-grid"><section class="panel"><div class="panel-head"><div><h2>Fault isolation</h2><p>Choose a fault to overlay its counterfactual on the timeline.</p></div></div><div id="investigate-trials" class="investigate-list"><div class="event-empty">Run an investigation to compare faults.</div></div></section><section class="panel"><div class="panel-head"><div><h2>Propagation impact</h2><p>Maximum request-success loss versus baseline, by service.</p></div></div><div id="investigate-impact" class="investigate-list"><div class="event-empty">Evidence appears after a run.</div></div></section></div>
+        <p class="investigate-method" id="investigate-method">Counterfactuals are model experiments, not inferred production root causes. Effects may overlap.</p>
       </div>
       <div class="page hidden" id="studio-page">
         <section class="page-head"><div><div class="eyebrow"><span class="signal"></span> COUNTERFACTUAL LAB</div><h1>Capacity optimizer<span class="title-period">.</span></h1><p>Test alternative capacity decisions without changing your current architecture.</p></div><button class="btn primary" id="compare-run">◇ Compare strategies</button></section>

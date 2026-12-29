@@ -100,7 +100,7 @@ class ApiTests(unittest.TestCase):
                 continue
             self.assertIn(marker, response.text)
         self.assertIn('/experience/workspace-scene.js', response.text)
-        self.assertEqual(self.client.get("/api/health").json()["version"], "0.7.0")
+        self.assertEqual(self.client.get("/api/health").json()["version"], "0.8.0")
 
     def test_built_product_routes_and_static_bundle(self):
         from pathlib import Path
@@ -110,7 +110,7 @@ class ApiTests(unittest.TestCase):
         import re
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
-        self.assertIn("See failure before it happens", response.text)
+        self.assertIn("The future is testable", response.text)
         scripts = re.findall(r'src="(/experience/[^"]+\.js)"', response.text)
         self.assertTrue(scripts)
         for script in scripts + ["/experience/workspace-scene.js"]:

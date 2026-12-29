@@ -21,12 +21,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from .investigation import investigate
 from .experiments import template_library, compare_strategies, scan_dependency_risk
 from .simulator import SCENARIOS, SimulationRequest, Topology, default_topology, simulate
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.getenv("SYSTEMTWIN_DB", str(Path.cwd()/"data"/"systemtwin.db")))
-app = FastAPI(title="SystemTwin API", version="0.7.0",
+app = FastAPI(title="SystemTwin API", version="0.8.0",
               description="A simulated infrastructure lab. All results are modeled, not production telemetry.")
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -190,7 +191,7 @@ def health():
                 c.execute("SELECT 1").fetchone()
         except Exception:
             return JSONResponse({"status":"unavailable","database":"unavailable"},status_code=503)
-    return {"status":"ok","engine":"deterministic-v1","mode":"simulation","version":"0.7.0"}
+    return {"status":"ok","engine":"deterministic-v1","mode":"simulation","version":"0.8.0"}
 
 @app.get("/api/scenarios")
 def scenarios():
@@ -257,6 +258,10 @@ def templates():
 @app.post("/api/compare")
 def compare(payload: SimulationRequest):
     return compare_strategies(payload)
+
+@app.post("/api/investigate")
+def investigate_incident(payload: SimulationRequest):
+    return investigate(payload)
 
 @app.post("/api/risk")
 def risk(payload: SimulationRequest):

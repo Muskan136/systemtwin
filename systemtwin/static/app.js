@@ -41,7 +41,8 @@ async function load() {
     updateScenario(); renderHistory();
     await run({preview:true});
     const requested=new URLSearchParams(location.search).get("view");
-    if(["lab","topology","composer","risk","studio","projects","history","traces"].includes(requested))switchView(requested);
+    if(["lab","topology","composer","risk","studio","projects","history","traces","investigate"].includes(requested))switchView(requested);
+    if(state.view==="lab"&&!state.graph3d) $("scene-toggle").click();
   } catch(err) { $("api-text").textContent="Engine unavailable";$("api-lamp").style.background=colors.critical;notify(err.message,true); }
 }
 function setSaveStatus(msg) {$("save-status").textContent=msg;}
@@ -286,13 +287,15 @@ function switchView(view) {
   const prior=state.view;state.view=view;window.scrollTo({top:0,behavior:"instant"});document.querySelectorAll("[data-view]").forEach(x=>{const active=x.dataset.view===view;x.classList.toggle("active",active);if(active)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current");});
   $("sidebar").classList.remove("open");
   $("lab-page").classList.toggle("hidden",!["lab","topology"].includes(view));$("history-page").classList.toggle("hidden",view!=="history");$("studio-page").classList.toggle("hidden",view!=="studio");
-  $("composer-page").classList.toggle("hidden",view!=="composer");
+  $("composer-page").classList.toggle("hidden",view!=="composer");$("investigate-page").classList.toggle("hidden",view!=="investigate");
   if(!["lab","topology"].includes(view))setFocusMap(false);
   $("traces-page").classList.toggle("hidden",view!=="traces");$("risk-page").classList.toggle("hidden",view!=="risk");$("projects-page").classList.toggle("hidden",view!=="projects");
   if(!["lab","topology"].includes(view))publishScene(false);
   if(prior!==view&&!reduceMotion.matches){const active=document.querySelector(".page:not(.hidden)");active?.animate([{opacity:.5,transform:"translateY(8px)"},{opacity:1,transform:"translateY(0)"}],{duration:220,easing:"cubic-bezier(.2,.8,.2,1)"});}
   const url=new URL(location.href);if(url.pathname==="/workspace"){if(view==="lab")url.searchParams.delete("view");else url.searchParams.set("view",view);history.replaceState(null,"",url);}
 
+  if(view==="topology"&&state.graph3d)$("scene-toggle").click();
+  if(view==="investigate"){stop();$("crumb").textContent="Incident investigation";renderInvestigation();return;}
   if(view==="traces"){stop();$("crumb").textContent="Trace intelligence";return;}
   if(view==="composer"){stop();$("crumb").textContent="Incident composer";renderComposer();return;}
   if(view==="risk"){stop();$("crumb").textContent="Dependency risk";renderRisk();return;}
@@ -427,6 +430,7 @@ function commandPalette(){
     ["Explore what-if alternatives","◇",()=>switchView("studio")],
     ["Compose a multi-fault incident","⏱",()=>switchView("composer")],
     ["Scan dependency risk","◉",()=>switchView("risk")],
+    ["Investigate incident impact","⦿",()=>switchView("investigate")],
     ["Open saved projects","▤",()=>switchView("projects")],
     ["Import OpenTelemetry traces","⇡",()=>switchView("traces")],
     ["Account and session","◎",accountDialog],
@@ -794,4 +798,33 @@ dropZone.addEventListener("dragleave",()=>dropZone.classList.remove("drag-over")
 dropZone.addEventListener("drop",async ev=>{ev.preventDefault();dropZone.classList.remove("drag-over");const file=ev.dataTransfer.files[0];if(!file)return;$("trace-file-label").textContent=file.name;try{if(file.size>200000)throw Error("Trace export must be below 200 KB.");await processTrace(JSON.parse(await file.text()),"Uploaded traces");}catch(e){$("trace-status").textContent=e.message;notify(e.message,true);}});
 $("trace-export").onclick=()=>{if(traceResult)downloadFile("systemtwin-trace-topology.json",JSON.stringify(traceResult.topology,null,2));};
 $("trace-apply").onclick=()=>{if(!traceResult)return;openModal({eyebrow:"TRACE MODEL",title:"Replace the current architecture?",html:'<p class="modal-copy">This replaces your current architecture with the imported trace model. Existing saved snapshots and run history are retained.</p>',save:"Apply imported model",action:async()=>{const t=traceResult.topology;if(await changeTopology(t,t.entry)){switchView("lab");$("scenario").value="baseline";updateScenario();await run({preview:true});return true;}return false;}});};
+const investigation={data:null,key:"",selected:0,tick:0};
+function renderInvestigation(){
+  if(!state.topology)return;
+  const p=payload(), key=JSON.stringify(p), d=investigation.key===key?investigation.data:null;
+  $("investigate-context").textContent=state.topology.name+"  /  "+(state.scenarios[p.scenario]?.name||p.scenario)+"  /  "+p.traffic+" req/s";
+  if(!d){
+    $("investigate-readout").textContent="—";$("investigate-chart").innerHTML='<div class="event-empty">Select Run investigation to calculate this experiment.</div>';
+    $("investigate-time").disabled=true;$("investigate-trials").innerHTML='<div class="event-empty">No current investigation.</div>';$("investigate-impact").innerHTML='<div class="event-empty">No current investigation.</div>';return;
+  }
+  const t=investigation.tick, f=d.series[t], cf=d.counterfactuals[investigation.selected];
+  $("investigate-time").disabled=false;$("investigate-time").max=d.duration;$("investigate-time").value=t;
+  $("investigate-readout").innerHTML='<small>T+'+t+'s · observed</small><strong>'+f.observed.toFixed(1)+'%</strong><span>Baseline '+f.baseline.toFixed(1)+'%'+(cf?' · Without fault '+cf.series[t].toFixed(1)+'%':'')+'</span>';
+  const x=i=>30+i/d.duration*940,y=v=>181-v*1.57;
+  const line=(arr)=>arr.map((v,i)=>(i?"L":"M")+x(i).toFixed(2)+","+y(v).toFixed(2)).join(" ");
+  $("investigate-chart").innerHTML='<svg viewBox="0 0 1000 210" preserveAspectRatio="none" aria-hidden="true">'+[0,25,50,75,100].map(v=>'<path d="M30 '+y(v)+' H970" stroke="#a1b9ae33"/><text x="22" y="'+(y(v)+4)+'" fill="#aebfb6" text-anchor="end" font-size="10">'+v+'</text>').join("")+'<path d="'+line(d.series.map(f=>f.baseline))+'" stroke="#a4bfb4" fill="none" stroke-width="2" stroke-dasharray="6 4"/><path d="'+line(d.series.map(f=>f.observed))+'" stroke="#edac8f" fill="none" stroke-width="3"/>'+(cf?'<path d="'+line(cf.series)+'" stroke="#a7e1bd" fill="none" stroke-width="2.5"/>':'')+'<path d="M'+x(t)+' 18 V182" stroke="#edf8ee" stroke-width="1.5"/><circle cx="'+x(t)+'" cy="'+y(f.observed)+'" r="4" fill="#f5bd9f"/><text x="30" y="205" fill="#afc6b8" font-size="11">0s</text><text x="970" y="205" text-anchor="end" fill="#afc6b8" font-size="11">'+d.duration+'s</text></svg>';
+  $("investigate-chart").setAttribute("aria-label","Request success at "+t+" seconds: observed "+f.observed+"%, baseline "+f.baseline+"%"+(cf?", counterfactual "+cf.series[t]+"%":""));
+  $("investigate-trials").innerHTML=d.counterfactuals.length?d.counterfactuals.map((c,i)=>'<button type="button" class="fault-candidate '+(i===investigation.selected?'chosen':'')+'" data-trial="'+i+'" aria-pressed="'+(i===investigation.selected)+'"><div><b>'+esc(c.service_name)+' · '+esc(c.kind)+'</b><small>'+c.start+'–'+c.end+'s · '+c.fewer_failed_requests.toLocaleString()+' fewer failed requests</small></div><strong>'+(c.gain_pp>=0?'+':'')+c.gain_pp.toFixed(2)+' pp</strong></button>').join(""):'<div class="event-empty">No injected faults in a baseline rehearsal. Choose an incident in Mission control.</div>';
+  $("investigate-impact").innerHTML=d.impacted_services.length?d.impacted_services.map(s=>'<div class="impact-row"><div><b>'+esc(s.name)+'</b><small>First impact T+'+s.first_impact+'s</small></div><strong>−'+s.max_loss_pp.toFixed(1)+' pp</strong><i style="width:'+Math.min(100,s.max_loss_pp)+'%"></i></div>').join(""):'<div class="event-empty">No modeled service loss versus baseline.</div>';
+  $("investigate-method").textContent=d.method+" pp = percentage points. Reduced failed requests may include a reduction in offered traffic.";
+}
+$("investigate-run").onclick=async()=>{
+  if(!state.topology)return;
+  const b=$("investigate-run"),key=JSON.stringify(payload());b.disabled=true;b.textContent="Isolating faults…";
+  try{const d=await api("/api/investigate",{method:"POST",body:key});Object.assign(investigation,{key,data:d,selected:0,tick:d.peak_time});renderInvestigation();notify("Counterfactual investigation complete.");}catch(e){notify(e.message,true);}finally{b.disabled=false;b.textContent="Run investigation ↗";}
+};
+$("investigate-time").oninput=e=>{investigation.tick=Number(e.target.value);renderInvestigation();};
+$("investigate-chart").onclick=e=>{if(!investigation.data||$("investigate-time").disabled)return;const r=e.currentTarget.getBoundingClientRect();investigation.tick=Math.max(0,Math.min(investigation.data.duration,Math.round((e.clientX-r.left-r.width*.03)/(r.width*.94)*investigation.data.duration)));renderInvestigation();};
+$("investigate-trials").onclick=e=>{const b=e.target.closest("[data-trial]");if(b){investigation.selected=Number(b.dataset.trial);renderInvestigation();$("investigate-trials").querySelector('[data-trial="'+investigation.selected+'"]')?.focus();}};
+$("rail-toggle").onclick=()=>{const collapsed=document.querySelector(".shell").classList.toggle("rail-collapsed");$("rail-toggle").setAttribute("aria-pressed",String(collapsed));$("rail-toggle").setAttribute("aria-label",collapsed?"Expand navigation":"Collapse navigation");$("rail-toggle").title=collapsed?"Expand navigation":"Collapse navigation";requestAnimationFrame(()=>{sizeStage();if(state.result)updateFrame();});};
 load();

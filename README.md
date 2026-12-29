@@ -10,7 +10,38 @@ SystemTwin is an interactive infrastructure resilience lab for designing service
 
 > **Status:** Working MVP · deterministic simulation, not a connected production digital twin. No API key or cloud account required to run locally.
 
-![SystemTwin v0.6 — interactive product experience with backend-computed infrastructure telemetry](docs/screenshots/16-product-experience.jpg)
+![SystemTwin v0.8 — cinematic, interactive virtual infrastructure atlas](docs/screenshots/21-atlas-home.jpg)
+
+## New in v0.8 — Atlas experience and incident investigation
+
+[Explore the Atlas](https://systemtwin-lrls.onrender.com/) · [Open Incident Investigation](https://systemtwin-lrls.onrender.com/workspace?view=investigate)
+
+- New full-width 3D scene, interactive scenario strip, time scrubbing, clickable services, baseline replay and pointer-responsive lighting.
+- Warm mineral typography and surfaces, graphite visualization stage, Carbon and Aubergine appearance options, collapsible workspace navigation and keyboard-accessible scene controls.
+- Incident Investigation runs controlled counterfactuals: remove a known injected fault while holding the remaining conditions constant, then calculate modeled success changes and per-service propagation impact.
+- No external model/API key needed. These computations are deterministic and the experiments do not touch production infrastructure.
+
+![Atlas workspace — selectable 3D architecture and engineering controls](docs/screenshots/22-atlas-workspace.jpg)
+
+![Investigation — compare observed rehearsal, no-fault baseline and removal of a selected fault](docs/screenshots/23-incident-investigation.jpg)
+
+### Investigation API example
+
+```python
+import requests
+
+base = "https://systemtwin-lrls.onrender.com"
+topology = requests.get(f"{base}/api/template", timeout=20).json()
+result = requests.post(
+    f"{base}/api/investigate",
+    json={"topology": topology, "scenario": "outage", "target": "db",
+          "traffic": 220, "duration": 60, "faults": []},
+    timeout=30,
+).json()
+print(result["counterfactuals"][0]["gain_pp"])  # percentage-point improvement
+```
+
+The analysis does not infer unknown root causes from production logs. Effects of overlapping faults are not additive; each trial holds other faults constant.
 
 ## New in v0.7 — Trace intelligence and account-ready storage
 
