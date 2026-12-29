@@ -53,3 +53,15 @@ Use the same cookie jar to access saved projects. Render's free SQLite filesyste
 Submit `scenario: "compound"` and a `faults` array of up to five objects: `{"kind":"outage","target":"db","start":9,"end":35}`. Supported kinds: outage, slowdown, capacity, surge. A surge requires a null target. Windows use integer seconds (start inclusive, end exclusive), must fit inside duration, and cannot overlap on the same target. Distinct targets can overlap.
 
 `POST /api/simulate` returns `baseline_series` with baseline availability, latency and throughput at every second in addition to the baseline summary and detailed outcome frames. The same compound input can be used with `/api/compare`. Risk scanning always sweeps isolated outages.
+
+
+## v0.7 Trace intelligence and account routes
+
+- GET `/api/traces/sample`: synthetic OTLP JSON sample.
+- POST `/api/traces/import`: bounded OTLP JSON resourceSpans/scopeSpans payload; returns topology, span counts, p50/p95, errors, missing parents, model assumptions. Does not persist source spans.
+- GET `/api/account`: returns account availability, current username, and configured storage.
+- POST `/api/account/register`: username (3–32 characters) and password (12–128 characters). Copies guest draft, creates account, sets a session cookie.
+- POST `/api/account/login`: same credentials; sets session cookie.
+- POST `/api/account/logout`: revokes current session cookie.
+
+Accounts must be enabled by configuring PostgreSQL (or explicit local test mode). The existing guest and simulation APIs are unchanged.

@@ -34,13 +34,14 @@ async function load() {
     $("api-text").textContent="Engine connected";
     let [w,s]=await Promise.all([api("/api/workspace"),api("/api/scenarios")]);
     state.topology=w.topology;state.runs=w.runs;state.scenarios=s;
+    api("/api/account").then(paintAccount).catch(()=>{});
     state.selected=service("db")?"db":state.topology.entry;
     refreshTopology();
     $("target").value=state.selected;
     updateScenario(); renderHistory();
     await run({preview:true});
     const requested=new URLSearchParams(location.search).get("view");
-    if(["lab","topology","composer","risk","studio","projects","history"].includes(requested))switchView(requested);
+    if(["lab","topology","composer","risk","studio","projects","history","traces"].includes(requested))switchView(requested);
   } catch(err) { $("api-text").textContent="Engine unavailable";$("api-lamp").style.background=colors.critical;notify(err.message,true); }
 }
 function setSaveStatus(msg) {$("save-status").textContent=msg;}
@@ -287,11 +288,12 @@ function switchView(view) {
   $("lab-page").classList.toggle("hidden",!["lab","topology"].includes(view));$("history-page").classList.toggle("hidden",view!=="history");$("studio-page").classList.toggle("hidden",view!=="studio");
   $("composer-page").classList.toggle("hidden",view!=="composer");
   if(!["lab","topology"].includes(view))setFocusMap(false);
-  $("risk-page").classList.toggle("hidden",view!=="risk");$("projects-page").classList.toggle("hidden",view!=="projects");
+  $("traces-page").classList.toggle("hidden",view!=="traces");$("risk-page").classList.toggle("hidden",view!=="risk");$("projects-page").classList.toggle("hidden",view!=="projects");
   if(!["lab","topology"].includes(view))publishScene(false);
   if(prior!==view&&!reduceMotion.matches){const active=document.querySelector(".page:not(.hidden)");active?.animate([{opacity:.5,transform:"translateY(8px)"},{opacity:1,transform:"translateY(0)"}],{duration:220,easing:"cubic-bezier(.2,.8,.2,1)"});}
   const url=new URL(location.href);if(url.pathname==="/workspace"){if(view==="lab")url.searchParams.delete("view");else url.searchParams.set("view",view);history.replaceState(null,"",url);}
 
+  if(view==="traces"){stop();$("crumb").textContent="Trace intelligence";return;}
   if(view==="composer"){stop();$("crumb").textContent="Incident composer";renderComposer();return;}
   if(view==="risk"){stop();$("crumb").textContent="Dependency risk";renderRisk();return;}
   if(view==="projects"){stop();$("crumb").textContent="Saved projects";renderProjects();return;}
@@ -360,7 +362,7 @@ $("zoom-in").onclick=()=>zoom(.15);$("zoom-out").onclick=()=>zoom(-.15);$("fit")
 $("add-service").onclick=()=>serviceDialog();$("edit-service").onclick=()=>serviceDialog(service(state.selected));$("add-edge").onclick=edgeDialog;
 $("inspect-deps").addEventListener("click",async e=>{if(!e.target.dataset.removeSource)return;let next=clone(state.topology);next.edges=next.edges.filter(n=>n.source!==e.target.dataset.removeSource||n.target!==e.target.dataset.removeTarget);await changeTopology(next);});
 $("reset-topology").onclick=()=>openModal({title:"Reset the architecture?",html:'<div class="modal-copy">Your current topology will be replaced with the Commerce API template. Saved run summaries stay in history.</div>',save:"Reset topology",action:async()=>changeTopology(await api("/api/template"),"db")});
-$("guide-button").onclick=guide;$("profile").onclick=()=>openModal({eyebrow:"SESSION",title:"Your simulation workspace",html:'<div class="modal-copy">A private anonymous session is stored in an HTTP-only cookie. Your graph and recent run summaries are saved by the backend. This demo is not an enterprise account system.</div>',save:"Close"});
+$("guide-button").onclick=guide;$("profile").onclick=accountDialog;
 $("mobile-toggle").onclick=()=>$("sidebar").classList.toggle("open");
 document.querySelectorAll("[data-view]").forEach(el=>el.onclick=()=>switchView(el.dataset.view));
 $("clear-history").onclick=()=>openModal({title:"Clear run history?",html:'<div class="modal-copy">This removes the saved run summaries for your current session.</div>',save:"Clear history",action:async()=>{await api("/api/runs",{method:"DELETE"});state.runs=[];renderHistory();notify("Run history cleared.");return true;}});
@@ -426,6 +428,8 @@ function commandPalette(){
     ["Compose a multi-fault incident","⏱",()=>switchView("composer")],
     ["Scan dependency risk","◉",()=>switchView("risk")],
     ["Open saved projects","▤",()=>switchView("projects")],
+    ["Import OpenTelemetry traces","⇡",()=>switchView("traces")],
+    ["Account and session","◎",accountDialog],
     ["Browse architecture templates","▦",templateDialog],
     ["Import topology JSON","↑",()=>$("import-file").click()],
     ["Export topology JSON","↓",exportTopology],
@@ -739,4 +743,55 @@ $("scene-toggle").onclick=toggleScene;
 $("scene-service").onchange=e=>{state.selected=e.target.value;updateFrame();};
 window.addEventListener("systemtwin:inspect",e=>{if(state.graph3d&&service(e.detail)){state.selected=e.detail;updateFrame();}});
 
+let accountInfo=null;
+function paintAccount(data){
+  accountInfo=data;
+  $("profile").textContent=data.username?data.username.slice(0,2).toUpperCase():"ST";
+  $("profile").title=data.username?"Signed in as "+data.username:"Guest workspace";
+}
+async function accountDialog(){
+  try{
+    const data=await api("/api/account");paintAccount(data);
+    if(!data.enabled){
+      openModal({eyebrow:"GUEST WORKSPACE",title:"Your session",html:'<div class="modal-copy"><p>Your guest workspace is isolated with an HTTP-only browser cookie.</p><p>Persistent accounts are disabled until PostgreSQL is configured. Free hosting may discard guest data after a restart. Export your architecture and reports for backups.</p></div>',save:"Continue as guest"});return;
+    }
+    if(data.username){
+      openModal({eyebrow:"YOUR ACCOUNT",title:"Signed in as "+data.username,html:'<p class="modal-copy">Your architecture, snapshots and run history are associated with your account. Signing out returns you to the guest workspace.</p>',save:"Sign out",action:async()=>{await api("/api/account/logout",{method:"POST"});location.reload();return true;}});return;
+    }
+    openModal({eyebrow:"PRIVATE WORKSPACE",title:"Sign in or create an account",html:'<div class="modal-copy"><p>Keep your workspace linked to your username. No email address is required. Password recovery is not available yet.</p></div><div class="modal-fields">'+field("username","Username","text","",'required minlength="3" maxlength="32" autocomplete="username"')+field("password","Password","password","",'required minlength="12" maxlength="128" autocomplete="current-password"')+'<div class="full"><label for="account-mode">Action</label><select id="account-mode" name="mode"><option value="login">Sign in</option><option value="register">Create account</option></select><p class="muted">Registration copies your current architecture only. Export guest snapshots or run history separately.</p></div></div>',save:"Continue",action:async form=>{
+      await api("/api/account/"+(form.get("mode")==="register"?"register":"login"),{method:"POST",body:JSON.stringify({username:form.get("username"),password:form.get("password")})});location.reload();return true;
+    }});
+    $("account-mode").onchange=e=>{$("field-password").autocomplete=e.target.value==="register"?"new-password":"current-password";};
+  }catch(e){notify(e.message,true);}
+}
+let traceResult=null,traceBusy=false;
+async function processTrace(document,source){
+  if(traceBusy)return;
+  traceBusy=true;traceResult=null;$("trace-results").hidden=true;$("trace-sample").disabled=true;$("trace-file").disabled=true;
+  $("trace-status").textContent="Analyzing parent-child span relationships…";
+  try{
+    let raw=JSON.stringify(document);if(new TextEncoder().encode(raw).length>200000)throw Error("Trace export must be below 200 KB.");
+    traceResult=await api("/api/traces/import",{method:"POST",body:raw});
+    const r=traceResult,t=r.topology;
+    $("trace-metrics").innerHTML=[["Source",source],["Observed traces",r.trace_count],["Spans",r.span_count],["Services",t.services.length],["Links",t.edges.length]].map(([k,v])=>'<div><small>'+esc(k)+'</small><strong>'+esc(v)+'</strong></div>').join("");
+    // SVG trace graph uses only validated coordinates and escaped labels.
+    const points=Object.fromEntries(t.services.map(s=>[s.id,{x:100+s.x*640,y:60+s.y*210}]));
+    $("trace-graph").innerHTML='<svg class="trace-map" viewBox="0 0 840 340" role="img" aria-label="Observed service dependencies"><defs><marker id="trace-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="currentColor"/></marker></defs>'+t.edges.map(e=>{
+      const a=points[e.source],b=points[e.target];return '<path d="M'+(a.x+62)+' '+a.y+' C'+((a.x+b.x)/2)+' '+a.y+' '+((a.x+b.x)/2)+' '+b.y+' '+(b.x-62)+' '+b.y+'" stroke="currentColor" fill="none" stroke-width="1.6" opacity=".6" marker-end="url(#trace-arrow)"/>';
+    }).join("")+t.services.map(s=>{let a=points[s.id];return '<g><rect x="'+(a.x-60)+'" y="'+(a.y-24)+'" width="120" height="48" rx="9" class="trace-node"/><text x="'+a.x+'" y="'+(a.y-3)+'" text-anchor="middle" class="trace-node-name">'+esc(s.name.length>18?s.name.slice(0,17)+"…":s.name)+'</text><text x="'+a.x+'" y="'+(a.y+13)+'" text-anchor="middle" class="trace-node-latency">'+s.latency+' ms local*</text></g>'}).join("")+'</svg>';
+    $("trace-table").innerHTML='<table class="history-table"><thead><tr><th>SERVICE</th><th>SPANS</th><th>ERRORS</th><th>P50</th><th>P95</th><th>LOCAL ESTIMATE</th></tr></thead><tbody>'+r.observations.map(o=>'<tr><td>'+esc(o.service)+'</td><td>'+o.spans+'</td><td>'+o.errors+'</td><td>'+fmt(o.p50_ms,1)+' ms</td><td>'+fmt(o.p95_ms,1)+' ms</td><td>'+o.estimated_local_ms+' ms</td></tr>').join("")+'</tbody></table>';
+    $("trace-assumptions").innerHTML=r.assumptions.map(a=>'<li>'+esc(a)+'</li>').join("");
+    $("trace-status").textContent="Import complete. "+r.missing_parents+" parent spans were missing from the export. Review the model before applying.";
+    $("trace-results").hidden=false;
+  }catch(e){$("trace-status").textContent=e.message;notify(e.message,true);}
+  finally{traceBusy=false;$("trace-sample").disabled=false;$("trace-file").disabled=false;}
+}
+$("trace-sample").onclick=async()=>{try{await processTrace(await api("/api/traces/sample"),"Synthetic sample");}catch(e){notify(e.message,true);}};
+$("trace-file").onchange=async e=>{const file=e.target.files?.[0];if(!file)return;$("trace-file-label").textContent=file.name;try{if(file.size>200000)throw Error("Trace export must be below 200 KB.");await processTrace(JSON.parse(await file.text()),"Uploaded traces");}catch(e){$("trace-status").textContent=e.message;notify(e.message,true);}finally{e.target.value="";}};
+const dropZone=document.querySelector(".trace-upload");
+dropZone.addEventListener("dragover",ev=>{ev.preventDefault();dropZone.classList.add("drag-over");});
+dropZone.addEventListener("dragleave",()=>dropZone.classList.remove("drag-over"));
+dropZone.addEventListener("drop",async ev=>{ev.preventDefault();dropZone.classList.remove("drag-over");const file=ev.dataTransfer.files[0];if(!file)return;$("trace-file-label").textContent=file.name;try{if(file.size>200000)throw Error("Trace export must be below 200 KB.");await processTrace(JSON.parse(await file.text()),"Uploaded traces");}catch(e){$("trace-status").textContent=e.message;notify(e.message,true);}});
+$("trace-export").onclick=()=>{if(traceResult)downloadFile("systemtwin-trace-topology.json",JSON.stringify(traceResult.topology,null,2));};
+$("trace-apply").onclick=()=>{if(!traceResult)return;openModal({eyebrow:"TRACE MODEL",title:"Replace the current architecture?",html:'<p class="modal-copy">This replaces your current architecture with the imported trace model. Existing saved snapshots and run history are retained.</p>',save:"Apply imported model",action:async()=>{const t=traceResult.topology;if(await changeTopology(t,t.entry)){switchView("lab");$("scenario").value="baseline";updateScenario();await run({preview:true});return true;}return false;}});};
 load();

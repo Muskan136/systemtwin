@@ -100,7 +100,7 @@ class ApiTests(unittest.TestCase):
                 continue
             self.assertIn(marker, response.text)
         self.assertIn('/experience/workspace-scene.js', response.text)
-        self.assertEqual(self.client.get("/api/health").json()["version"], "0.6.0")
+        self.assertEqual(self.client.get("/api/health").json()["version"], "0.7.0")
 
     def test_built_product_routes_and_static_bundle(self):
         from pathlib import Path

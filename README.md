@@ -12,7 +12,35 @@ SystemTwin is an interactive infrastructure resilience lab for designing service
 
 ![SystemTwin v0.6 — interactive product experience with backend-computed infrastructure telemetry](docs/screenshots/16-product-experience.jpg)
 
-## New in v0.6 — The virtual infrastructure experience
+## New in v0.7 — Trace intelligence and account-ready storage
+
+[Open Trace Intelligence](https://systemtwin-lrls.onrender.com/workspace?view=traces)
+
+- **OpenTelemetry trace imports:** bring an OTLP JSON trace export, discover a bounded service dependency graph, review observed p50/p95 span duration, errors and missing parents, and explicitly apply the graph to the simulation.
+- **Evidence versus assumptions:** local latency is approximated from child-subtracted median span duration. Replica count and capacity are editable defaults, not inferred from span samples.
+- **Account-ready persistence:** PostgreSQL adapter, username/password registration and login, opaque revocable sessions, scrypt password hashing and database-backed attempt throttling. Account workspaces are isolated from guests and other users. Registration copies the current guest topology only.
+- **Guest fallback:** the free public deployment retains the anonymous demo when `DATABASE_URL` is not configured. Local SQLite is ephemeral on free Render. Do not use anonymous guest storage for sensitive or irreplaceable work.
+
+![Trace intelligence: computed dependencies from a synthetic OTLP export](docs/screenshots/19-trace-intelligence.jpg)
+
+![Rehearsing a Payments outage in the imported architecture](docs/screenshots/20-trace-outage.jpg)
+
+### Try the trace workflow
+
+1. Open **Trace import**, choose **Try sample traces** (synthetic example) or upload an OTLP JSON file.
+2. Inspect the graph, observed span statistics, and model assumptions.
+3. Export the topology or choose **Open in simulator** and confirm replacing the current architecture.
+4. Rehearse fault scenarios, run the risk scan and compare remedies.
+
+### Configure accounts and PostgreSQL
+
+- For local testing only, set `SYSTEMTWIN_LOCAL_ACCOUNTS=1` before starting the server. SQLite retains accounts on your own disk.
+- For a hosted environment, set the secret `DATABASE_URL` to a dedicated PostgreSQL database URL through the host's environment-variable settings; tables initialize automatically. Use an internal URL for same-region Render infrastructure. The app does not silently fall back to SQLite when a configured database is unreachable.
+- Back up guest architectures before introducing a new database; guest data is not automatically migrated between SQLite and PostgreSQL.
+- Password recovery, email verification, organization membership and production security review remain future work. Do not enable public account registration on a short-lived database without clearly disclosing its expiry.
+- Free Render PostgreSQL expires after 30 days; the default live demo deliberately does not provision an expiring database without approval.
+
+## From v0.6 — The virtual infrastructure experience
 
 SystemTwin now separates its product storytelling from its engineering workspace, with one FastAPI simulation backend shared by both.
 
@@ -150,7 +178,7 @@ The example below adds an Inventory API and a dependency from Order API, then si
 
 ![Saved scenario results in the history table](docs/screenshots/04-run-history.jpg)
 
-Screenshots are actual desktop browser captures from working versions of the MVP (v0.1–v0.6; historical screenshots show older interfaces). Numbers are illustrative modeled results.
+Screenshots are actual desktop browser captures from working versions of the MVP (v0.1–v0.7; historical screenshots show older interfaces). Numbers are illustrative modeled results.
 
 ## Quick start
 
@@ -366,7 +394,7 @@ python -m pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
 ```
 
-The automated suite includes 31 simulator, counterfactual, template, API and routing tests. It covers deterministic baseline behavior, surge saturation, outages and recovery, slowdown, replica loss, capacity adjustments, graph validation, persistence, session isolation, history deletion, preview runs, risk sweep reproducibility, snapshot isolation, compound timeline recovery, input conflicts and baseline series. A GitHub Actions workflow runs the suite on pushes and pull requests.
+The automated suite includes 40 simulator, counterfactual, template, API, account, trace and routing tests (39 local, plus PostgreSQL integration in CI). It covers deterministic baseline behavior, surge saturation, outages and recovery, slowdown, replica loss, capacity adjustments, graph validation, persistence, session isolation, history deletion, preview runs, risk sweep reproducibility, snapshot isolation, compound timeline recovery, input conflicts and baseline series. A GitHub Actions workflow runs the suite on pushes and pull requests.
 
 ## Deploy
 

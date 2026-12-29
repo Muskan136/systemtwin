@@ -19,7 +19,7 @@
       <a class="brand" href="/" id="brand-home" aria-label="SystemTwin product home"><span class="brand-twin"><i></i><i></i></span><span>systemtwin<span class="brand-accent">.</span></span></a>
       <div class="header-divider"></div>
       <button class="workspace-select" id="workspace-picker" title="Choose an architecture"><span class="workspace-icon">S</span><span><small>WORKSPACE</small><b id="workspace-name">Commerce API</b></span><span class="workspace-caret">⌄</span></button>
-      <div class="top-actions"><button class="btn ghost tiny command-trigger" id="command" aria-label="Open command palette">⌘ <span>Search actions</span> <kbd>Ctrl K</kbd></button><label class="theme-control"><span class="theme-symbol" aria-hidden="true">◐</span><select id="theme" aria-label="Appearance"><option value="light">Cloud</option><option value="dark">Midnight</option><option value="graphite">Indigo</option></select></label><button class="btn outline tiny" id="download" title="Export current run report">↓ Export report</button><button class="avatar" id="profile" aria-label="About this session">ST</button><button class="icon mobile-toggle" id="mobile-toggle" aria-label="Toggle navigation">☰</button></div>
+      <div class="top-actions"><button class="btn ghost tiny command-trigger" id="command" aria-label="Open command palette">⌘ <span>Search actions</span> <kbd>Ctrl K</kbd></button><label class="theme-control"><span class="theme-symbol" aria-hidden="true">◐</span><select id="theme" aria-label="Appearance"><option value="light">Cloud</option><option value="dark">Midnight</option><option value="graphite">Indigo</option></select></label><button class="btn outline tiny" id="download" title="Export current run report">↓ Export report</button><button class="avatar" id="profile" aria-label="Account and session">ST</button><button class="icon mobile-toggle" id="mobile-toggle" aria-label="Toggle navigation">☰</button></div>
     </header>
     <aside class="sidebar" id="sidebar">
       <div class="workspace-nav-heading"><span>REHEARSAL LAB</span><small>Virtual infrastructure</small></div><nav aria-label="Workspace navigation">
@@ -28,7 +28,7 @@
         <button class="nav-item" data-view="composer"><span class="nav-icon">≋</span><span>Incidents</span></button>
         <div class="nav-section-caption">ANALYSIS</div><button class="nav-item" data-view="risk"><span class="nav-icon">◎</span><span>Risk map</span></button>
         <button class="nav-item" data-view="studio"><span class="nav-icon">⇄</span><span>Optimizer</span></button>
-        <div class="nav-section-caption">LIBRARY</div><button class="nav-item" data-view="projects"><span class="nav-icon">▤</span><span>Projects</span></button>
+        <div class="nav-section-caption">LIBRARY</div><button class="nav-item" data-view="traces"><span class="nav-icon">⇡</span><span>Trace import</span></button><button class="nav-item" data-view="projects"><span class="nav-icon">▤</span><span>Projects</span></button>
         <button class="nav-item" data-view="history"><span class="nav-icon">◷</span><span>History</span><span class="nav-count" id="history-count">0</span></button>
       </nav>
       <div class="workspace-sidebar-footer"><a class="back-product" href="/">← Product overview</a><div class="console-status"><span class="lamp" id="api-lamp"></span><b id="api-text">Connecting…</b><span class="status-separator"></span><span>Sandbox</span><a href="/docs" target="_blank" rel="noopener" title="API explorer">API ↗</a><button class="icon" id="guide-button" title="How it works" aria-label="How it works">?</button></div></div>
@@ -84,7 +84,7 @@
           <section class="panel events-panel"><div class="panel-head"><div><div class="panel-title"><span class="panel-symbol">◉</span><h2>Transition log</h2></div><p>Service state transitions</p></div><span class="outline-badge" id="event-count">0 EVENTS</span></div><div class="event-list" id="events"></div></section>
           <section class="panel analysis-panel"><div class="panel-head"><div><div class="panel-title"><span class="panel-symbol">◈</span><h2>Impact assessment</h2></div><p>Explainable, rule-based findings from the full simulation</p></div><span class="outline-badge">MODEL RESULTS</span></div><div class="slo-summary" id="slo-summary"></div><div class="assessment" id="assessment"></div></section>
         </div>
-        <footer>SystemTwin v0.6 · Modeled infrastructure. No production systems are affected. <a href="/docs" target="_blank" rel="noopener">API documentation ↗</a></footer>
+        <footer>SystemTwin v0.7 · Modeled infrastructure. No production systems are affected. <a href="/docs" target="_blank" rel="noopener">API documentation ↗</a></footer>
       </div>
       <div class="page hidden" id="studio-page">
         <section class="page-head"><div><div class="eyebrow"><span class="signal"></span> COUNTERFACTUAL LAB</div><h1>Capacity optimizer<span class="title-period">.</span></h1><p>Test alternative capacity decisions without changing your current architecture.</p></div><button class="btn primary" id="compare-run">◇ Compare strategies</button></section>
@@ -103,9 +103,23 @@
         <section class="panel risk-results"><div class="panel-head"><div><h2>Failure impact ranking</h2><p>Ordered by estimated loss in request success over the full timeline.</p></div><button class="btn outline tiny" id="risk-export" disabled>Export CSV</button></div><div id="risk-results" aria-live="polite"><div class="event-empty">Run a scan to test each component independently.</div></div></section>
         <p class="studio-note">Each component is taken offline independently for seconds 10–35. This estimates impact, not the probability of failure.</p>
       </div>
+      <div class="page hidden" id="traces-page">
+        <section class="page-head"><div><div class="page-kicker"><span class="live-dot"></span> OBSERVED INFRASTRUCTURE / OFFLINE IMPORT</div><h1>Trace intelligence<span class="title-period">.</span></h1><p>Transform OpenTelemetry trace exports into an actionable service dependency model.</p></div><button class="btn outline" id="trace-sample">Try sample traces ↗</button></section>
+        <section class="trace-upload panel">
+          <div class="trace-upload-content"><div class="trace-icon" aria-hidden="true">⇡</div><div><h2>Bring your own traces</h2><p>Drop an OTLP JSON file to discover dependencies and observed response times. Up to 200 KB, 2,500 spans, 16 services.</p><label class="btn primary" for="trace-file">Choose trace file</label><input type="file" id="trace-file" accept=".json,application/json" class="trace-file"><small id="trace-file-label">No file selected</small></div></div>
+          <div class="trace-privacy"><strong>Private by design</strong><p>Files are processed by the backend for this request. Raw spans, trace IDs and span attributes are not saved. Remove secrets and sensitive service names before uploading.</p><p>Sample traces are synthetic, not live telemetry.</p></div>
+        </section>
+        <p id="trace-status" role="status" class="trace-state">Choose a trace export or explore the sample.</p>
+        <div id="trace-results" hidden>
+          <div class="trace-metrics" id="trace-metrics"></div>
+          <section class="panel trace-review"><div class="panel-head"><div><h2>Observed service graph</h2><p>Parent-child relationships extracted from the uploaded spans.</p></div><button class="btn outline tiny" id="trace-export">Export topology</button></div><div id="trace-graph"></div></section>
+          <section class="panel trace-review"><div class="panel-head"><div><h2>Observation dataset</h2><p>Inclusive span duration percentiles, error counts, and estimated local latency.</p></div></div><div id="trace-table" class="history-wrap"></div></section>
+          <section class="panel trace-assumptions"><div><h2>Model assumptions</h2><ul id="trace-assumptions"></ul></div><div><h2>Ready to rehearse?</h2><p>Replace the current architecture with this imported model. Export or save your current project first if needed.</p><button class="btn primary" id="trace-apply">Open in simulator ↗</button></div></section>
+        </div>
+      </div>
       <div class="page hidden" id="projects-page">
         <section class="page-head"><div><h1>Project archive<span class="title-period">.</span></h1><p>Keep different architectures and revisit them without rebuilding your topology.</p></div><button class="btn primary" id="save-project">Save current architecture</button></section>
-        <section class="panel"><div class="panel-head"><div><h2>Architecture library</h2><p>Up to 12 snapshots in your current browser session. Export JSON for durable backups.</p></div><button class="btn outline tiny" id="project-import">Import JSON</button></div><div class="project-grid" id="project-list" aria-live="polite"></div></section>
+        <section class="panel"><div class="panel-head"><div><h2>Architecture library</h2><p>Up to 12 snapshots in your workspace. Export JSON for durable backups.</p></div><button class="btn outline tiny" id="project-import">Import JSON</button></div><div class="project-grid" id="project-list" aria-live="polite"></div></section>
       </div>
       <div class="page hidden" id="history-page"><section class="page-head"><div><div class="eyebrow">WORKSPACE</div><h1>Replay archive<span class="title-period">.</span></h1><p>Compare modeled outcomes across saved scenarios.</p></div><button class="btn outline" id="clear-history">Clear history</button></section><section class="panel history-panel"><div class="panel-head"><div><h2>Saved runs</h2><p>Replay saved simulations with their original architecture and fault settings.</p></div></div><div class="history-tools"><input id="history-search" placeholder="Search scenarios…" aria-label="Search history"><button class="btn secondary tiny" id="history-export">↓ Export CSV</button></div><div class="history-wrap" id="history-list"></div></section></div>
     </main>

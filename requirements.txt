@@ -2,3 +2,5 @@ fastapi>=0.115.12,<1
 uvicorn>=0.34.2,<1
 pydantic>=2.11.5,<3
 reportlab>=4.2,<5
+
+psycopg[binary]>=3.2,<4
